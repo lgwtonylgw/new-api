@@ -719,6 +719,76 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 	}
 }
 
+func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
+	const httpTerminal = `{"type":"response.completed","response":{"id":"http","status":"completed","usage":{"input_tokens":1000,"output_tokens":10,"total_tokens":1010,"credit":0.5}}}`
+	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.05))`, func(ws *websocket.Conn, _ *http.Request) {
+		for _, terminal := range []string{
+			`{"type":"response.completed","response":{"id":"ws_1","status":"completed","usage":{"credit":2}}}`,
+			`{"type":"response.completed","response":{"id":"ws_2","status":"completed","usage":{"credit":250}}}`,
+			`{"type":"response.completed","response":{"id":"ws_3","status":"completed","usage":{"input_tokens":1000}}}`,
+		} {
+			if _, _, err := ws.ReadMessage(); !assert.NoError(t, err) {
+				return
+			}
+			if !assert.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(terminal))) {
+				return
+			}
+		}
+		_, _, _ = ws.ReadMessage()
+	}, httpTerminal)
+	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{UpstreamCreditPriceUSD: common.GetPointer(0.001)})
+	require.NoError(t, model.DB.Model(fixture.channel).Update("settings", fixture.channel.OtherSettings).Error)
+
+	request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true}`))
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+	require.NoError(t, err)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, response.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, "%s", body)
+	require.Contains(t, string(body), httpTerminal)
+	<-fixture.httpDone
+
+	for range 3 {
+		require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
+		require.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
+	}
+	fixture.closeAndWait(t)
+	assertResponsesWSAccounting(t, fixture, []int{250, 1000, 500, 500})
+
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
+	for index, want := range []struct {
+		credits, uncollected float64
+		fallback             bool
+	}{
+		{credits: 0.5},
+		{credits: 2},
+		{credits: 250, uncollected: 124500},
+		{fallback: true, uncollected: 24500},
+	} {
+		var other struct {
+			Credits  *float64 `json:"upstream_credits"`
+			Fallback bool     `json:"upstream_credit_fallback"`
+			Admin    struct {
+				Uncollected float64 `json:"upstream_credit_uncollected_quota"`
+			} `json:"admin_info"`
+		}
+		require.NoError(t, common.UnmarshalJsonStr(logs[index].Other, &other))
+		if want.fallback {
+			assert.Nil(t, other.Credits)
+		} else {
+			require.NotNil(t, other.Credits)
+			assert.Equal(t, want.credits, *other.Credits)
+		}
+		assert.Equal(t, want.fallback, other.Fallback)
+		assert.Equal(t, want.uncollected, other.Admin.Uncollected)
+	}
+}
+
 func TestResponsesWebSocketDisconnectSettlesDeliveredOutputOnce(t *testing.T) {
 	fixture := newResponsesWSBillingTest(t, `tier("output", c * 2)`, func(ws *websocket.Conn, _ *http.Request) {
 		if _, _, err := ws.ReadMessage(); !assert.NoError(t, err) {

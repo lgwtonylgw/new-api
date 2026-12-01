@@ -183,6 +183,13 @@ function buildTypeDetailSegments(
     const text = prices.join(' / ')
     return showUnit ? `${text}/M` : text
   }
+  if (other.billing_mode === 'upstream_credit') {
+    return [
+      {
+        text: `${t('By upstream credits')} · ${other.upstream_credits ?? '-'} ${t('credit')}`,
+      },
+    ]
+  }
   const isTieredExpr = other.billing_mode === 'tiered_expr'
   const tieredSummary = getTieredBillingSummary(other)
   if (isTieredExpr && other.is_task) {

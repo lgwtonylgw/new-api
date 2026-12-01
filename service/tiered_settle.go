@@ -257,7 +257,7 @@ func TryTieredSettle(relayInfo *relaycommon.RelayInfo, params billingexpr.TokenP
 
 	tr, err := billingexpr.ComputeTieredQuotaWithRequest(snap, params, requestInput)
 	if err != nil {
-		if snap.ReservationQuota() > snap.EstimatedQuotaAfterGroup {
+		if relayInfo.UpstreamCreditPriceUSD() != nil || snap.ReservationQuota() > snap.EstimatedQuotaAfterGroup {
 			return true, snap.EstimatedQuotaAfterGroup, nil
 		}
 		quota = relayInfo.FinalPreConsumedQuota

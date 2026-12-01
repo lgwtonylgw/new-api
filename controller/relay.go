@@ -158,7 +158,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		defer stopKeepAlive()
 	}
 
-	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
+	requestBilling, billingErr := relay.PrepareRequestBilling(c, relayInfo)
+	if billingErr != nil {
+		newAPIError = billingErr
 		return
 	}
 	defer func() {
@@ -187,7 +189,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		service.AppendUsedChannel(c, channel.Id)
-		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
+		if billingErr := requestBilling.PrepareForChannel(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
 			break
 		}

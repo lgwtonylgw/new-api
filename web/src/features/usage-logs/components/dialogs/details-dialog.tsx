@@ -186,6 +186,38 @@ function BillingBreakdown(props: {
   const fmtPrice = (usd: number) => formatBillingCurrencyFromUSD(usd, priceOpts)
   const baseInputUSD = other.model_ratio != null ? other.model_ratio * 2.0 : 0
 
+  if (other.billing_mode === 'upstream_credit') {
+    return (
+      <DetailSection label={t('Billing Details')}>
+        <DetailRow label={t('Billing Mode')} value={t('By upstream credits')} />
+        <DetailRow
+          label={t('Billed credits')}
+          value={other.upstream_credits ?? '-'}
+          mono
+        />
+        {other.upstream_credit_price_usd != null && (
+          <DetailRow
+            label={t('Upstream credit price (USD)')}
+            value={`$${other.upstream_credit_price_usd}`}
+            mono
+          />
+        )}
+        <DetailRow
+          label={t('Total Cost')}
+          value={formatLogQuota(log.quota)}
+          mono
+        />
+      </DetailSection>
+    )
+  }
+
+  if (other.upstream_credit_fallback) {
+    rows.push({
+      label: t('Upstream credits'),
+      value: t('No usable credits reported. Used model pricing.'),
+    })
+  }
+
   if (isTieredExpr) {
     rows.push({
       label: t('Billing Mode'),

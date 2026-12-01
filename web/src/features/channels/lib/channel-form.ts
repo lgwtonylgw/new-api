@@ -282,6 +282,15 @@ export const channelFormSchema = z
     aws_key_type: z.enum(['ak_sk', 'api_key']).optional(), // AWS specific
     azure_responses_version: z.string().optional(), // Azure specific
     // Field passthrough controls (stored in settings JSON)
+    upstream_credit_price_usd: z
+      .string()
+      .trim()
+      .refine(
+        (value) =>
+          !value || (Number.isFinite(Number(value)) && Number(value) > 0),
+        'Enter a positive credit price'
+      )
+      .optional(),
     allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
     disable_store: z.boolean().optional(), // OpenAI only
     allow_safety_identifier: z.boolean().optional(), // OpenAI only
@@ -476,6 +485,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   aws_key_type: 'ak_sk',
   azure_responses_version: '',
   // Field passthrough controls
+  upstream_credit_price_usd: '',
   allow_service_tier: false,
   disable_store: false,
   allow_safety_identifier: false,
@@ -552,6 +562,7 @@ export function transformChannelToFormDefaults(
   let azureResponsesVersion = ''
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
+  let upstreamCreditPrice = ''
   let allowServiceTier = false
   let disableStore = false
   let allowSafetyIdentifier = false
@@ -576,6 +587,9 @@ export function transformChannelToFormDefaults(
       azureResponsesVersion = parsed.azure_responses_version || ''
       isEnterpriseAccount = parsed.openrouter_enterprise === true
       awsKeyType = parsed.aws_key_type || 'ak_sk'
+      if (typeof parsed.upstream_credit_price_usd === 'number') {
+        upstreamCreditPrice = String(parsed.upstream_credit_price_usd)
+      }
       allowServiceTier = parsed.allow_service_tier === true
       disableStore = parsed.disable_store === true
       allowSafetyIdentifier = parsed.allow_safety_identifier === true
@@ -638,6 +652,7 @@ export function transformChannelToFormDefaults(
     vertex_api_version: vertexApiVersion,
     azure_responses_version: azureResponsesVersion,
     aws_key_type: awsKeyType,
+    upstream_credit_price_usd: upstreamCreditPrice,
     allow_service_tier: allowServiceTier,
     disable_store: disableStore,
     allow_include_obfuscation: allowIncludeObfuscation,
@@ -716,13 +731,22 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     }
   }
 
+  const upstreamCreditPrice = formData.upstream_credit_price_usd?.trim()
+  if (upstreamCreditPrice) {
+    settingsObj.upstream_credit_price_usd = Number(upstreamCreditPrice)
+  } else {
+    delete settingsObj.upstream_credit_price_usd
+  }
+
   // Add vertex_key_type for Vertex AI channels (type 41)
   if (formData.type === 41) {
     settingsObj.vertex_key_type = formData.vertex_key_type || 'json'
     settingsObj.vertex_api_version = formData.vertex_api_version || 'v1'
-    if (formData.vertex_key_type === 'api_key')
+    if (formData.vertex_key_type === 'api_key') {
       settingsObj.vertex_project_id = formData.vertex_project_id?.trim() || ''
-    else delete settingsObj.vertex_project_id
+    } else {
+      delete settingsObj.vertex_project_id
+    }
   } else if ('vertex_key_type' in settingsObj) {
     delete settingsObj.vertex_key_type
     delete settingsObj.vertex_project_id

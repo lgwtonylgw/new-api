@@ -29,6 +29,54 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestUpstreamCreditSettlesTextUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload []string
+		stream  bool
+		enabled bool
+		want    int
+		credit  bool
+	}{
+		{"JSON provider credit overrides cache and group pricing", []string{`{"provider_usage":{"credits":0.75}}`}, false, true, 22500, true},
+		{"SSE ignores initial zero and bills repeated final totals once", []string{
+			`{"type":"message_start","provider_usage":{"credits":0}}`,
+			`{"type":"message_delta","provider_usage":{"credits":"0.75"}}`,
+			`{"type":"message_delta","provider_usage":{"credits":"0.75"}}`,
+			`{"type":"message_stop"}`,
+		}, true, true, 22500, true},
+		{"valid zero credits are free", []string{`{"usage":{"credit":0}}`}, false, true, 0, true},
+		{"negative credits fall back to model pricing", []string{`{"credit":-1}`}, false, true, 20070, false},
+		{"unfinished stream uses model pricing", []string{`{"type":"message_start","credit":0}`}, true, true, 20070, false},
+		{"no opt in keeps model pricing", []string{`{"credit":0.75}`}, false, false, 20070, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{},
+				RelayFormat: types.RelayFormatClaude,
+				PriceData: hosttypes.PriceData{
+					ModelRatio: 2, CompletionRatio: 2, CacheRatio: 2,
+					GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 0.25},
+				},
+			}
+			if tc.enabled {
+				info.ChannelOtherSettings.UpstreamCreditPriceUSD = common.GetPointer(0.06)
+			}
+			for _, frame := range tc.payload {
+				info.ObserveUpstreamCredits(frame, tc.stream)
+			}
+			summary := calculateTextQuotaSummary(ctx, info, &dto.Usage{
+				PromptTokens: 100, CompletionTokens: 20, UsageSemantic: "anthropic",
+				PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 20000},
+			})
+			assert.Equal(t, tc.want, summary.Quota)
+			assert.Equal(t, tc.credit, summary.UpstreamCreditPriceUSD > 0)
+			assert.True(t, summary.hasBillableUsage())
+		})
+	}
+}
+
 // The configured DSNs must point at isolated test databases. Each dialect runs
 // the real reservation, settlement and log paths with the same billing cases.
 func TestFixedPriceBillingDatabaseMatrix(t *testing.T) {
@@ -115,6 +163,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		want                                      int
 		unit                                      billingexpr.BillingUnit
 		requestedImages, actualImages             int
+		creditResponse                            string
 	}{
 		{name: "missing usage charges once", expression: flat, want: 5000, unit: billingexpr.BillingUnitRequest},
 		{name: "zero usage charges once", expression: flat, usage: &dto.Usage{}, want: 5000, unit: billingexpr.BillingUnitRequest},
@@ -142,6 +191,7 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 		{name: "image override cannot exceed remaining wallet", expression: `tier("image", fixed(0.04)) * image_count`, requestedImages: 1, outboundImages: 4, wallet: 40000, reserveInsufficient: true, refund: true},
 		{name: "task retry holds a pricier channel and refunds all of it", expression: flat, retryReservation: 40000, refund: true},
 		{name: "task retry cannot exceed remaining wallet", expression: flat, retryReservation: 40000, wallet: 20000, reserveInsufficient: true, refund: true},
+		{name: "credit totals override a token reservation and reach the wallet and logs", expression: mixed, estimate: 50000, usage: &dto.Usage{PromptTokens: 50000, TotalTokens: 50000}, groupRatio: 0.25, creditResponse: `{"provider_usage":{"credits":0.75}}`, want: 22500},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			quota := startingQuota
@@ -237,6 +287,11 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 					}
 				} else {
 					info.UpdateImageCount(int64(tc.actualImages))
+					if tc.creditResponse != "" {
+						info.RelayMode = relayconstant.RelayModeChatCompletions
+						info.ChannelOtherSettings.UpstreamCreditPriceUSD = common.GetPointer(0.06)
+						info.ObserveUpstreamCreditsJSON([]byte(tc.creditResponse))
+					}
 					if tc.tool {
 						info.ResponsesUsageInfo = &relaycommon.ResponsesUsageInfo{BuiltInTools: map[string]*relaycommon.BuildInToolInfo{"fixed_billing_tool": {CallCount: 1}}}
 					}
@@ -257,7 +312,14 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 					assert.NotContains(t, log.Content, "nothing was charged")
 					var other map[string]any
 					require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-					assert.Equal(t, string(tc.unit), other["billing_unit"])
+					if tc.creditResponse != "" {
+						assert.Equal(t, "upstream_credit", other["billing_mode"])
+						assert.Equal(t, 0.75, other["upstream_credits"])
+						assert.Equal(t, 0.06, other["upstream_credit_price_usd"])
+						assert.NotContains(t, other, "expr_b64")
+					} else {
+						assert.Equal(t, string(tc.unit), other["billing_unit"])
+					}
 					if tc.requestedImages > 0 {
 						count := tc.actualImages
 						if count == 0 {

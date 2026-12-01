@@ -264,6 +264,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		}()
 		for data := range dataChan {
 			sr.reset()
+			info.ObserveUpstreamCredits(data, true)
 			func() {
 				writeMutex.Lock()
 				defer writeMutex.Unlock()

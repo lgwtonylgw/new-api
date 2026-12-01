@@ -2,6 +2,7 @@ package dto
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -103,10 +104,11 @@ const (
 )
 
 type ChannelOtherSettings struct {
+	UpstreamCreditPriceUSD                *float64              `json:"upstream_credit_price_usd,omitempty"`
 	AzureResponsesVersion                 string                `json:"azure_responses_version,omitempty"`
 	VertexKeyType                         VertexKeyType         `json:"vertex_key_type,omitempty"` // "json" or "api_key"
-	VertexProjectID string `json:"vertex_project_id,omitempty"`
-	VertexAPIVersion string `json:"vertex_api_version,omitempty"`
+	VertexProjectID                       string                `json:"vertex_project_id,omitempty"`
+	VertexAPIVersion                      string                `json:"vertex_api_version,omitempty"`
 	OpenRouterEnterprise                  *bool                 `json:"openrouter_enterprise,omitempty"`
 	ClaudeBetaQuery                       bool                  `json:"claude_beta_query,omitempty"`          // Claude 渠道是否强制追加 ?beta=true
 	AllowServiceTier                      bool                  `json:"allow_service_tier,omitempty"`         // 是否允许 service_tier 透传（默认过滤以避免额外计费）
@@ -132,6 +134,14 @@ type ChannelOtherSettings struct {
 	// rejection. Empty follows the default allow policy. Accepted values:
 	// "", "allow", "safe", "strict".
 	ToolLossPolicy string `json:"tool_loss_policy,omitempty"`
+}
+
+func (s ChannelOtherSettings) ValidateUpstreamCreditPrice() error {
+	if price := s.UpstreamCreditPriceUSD; price != nil &&
+		(*price <= 0 || math.IsNaN(*price) || math.IsInf(*price, 0)) {
+		return fmt.Errorf("upstream credit price must be a positive finite number")
+	}
+	return nil
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

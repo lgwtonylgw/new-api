@@ -223,6 +223,9 @@ export interface LogOtherData {
   // expression; the matched tier and request-rule traces come from the actual
   // settlement run.
   billing_mode?: string
+  upstream_credits?: number
+  upstream_credit_price_usd?: number
+  upstream_credit_fallback?: boolean
   billing_unit?: 'token' | 'request'
   fixed_price?: number
   image_count?: number

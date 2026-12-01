@@ -19,10 +19,15 @@ import (
 	"github.com/samber/lo"
 )
 
-// PrepareRequestBilling estimates and reserves one request's charge. Transports
-// provide the current request body through BodyStorage or BillingRequestInput;
-// channel retries retain the resulting billing session and pricing snapshot.
-func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+type RequestBilling struct {
+	tokenMeta       *types.TokenCountMeta
+	channelPrepared bool
+	usedCredits     bool
+}
+
+// PrepareRequestBilling estimates request usage once. Text endpoints defer
+// reserving quota until the channel and its billing method are known.
+func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) (*RequestBilling, *types.NewAPIError) {
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	meta := &types.TokenCountMeta{TokenType: types.TokenTypeTokenizer}
 	if info.Request != nil && (needSensitiveCheck || constant.CountToken) {
@@ -46,25 +51,75 @@ func PrepareRequestBilling(c *gin.Context, info *relaycommon.RelayInfo) *types.N
 			service.RequestPolicy(c).AddEvent(service.PolicyEvent{ErrorCode: string(types.ErrorCodeSensitiveWordsDetected), ErrorSource: "local", Decision: service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "global"}, Health: "unchanged"})
 			message := fmt.Sprintf("user sensitive words detected: %s", strings.Join(words, ", "))
 			logger.LogWarn(c, message)
-			return types.NewError(errors.New(message), types.ErrorCodeSensitiveWordsDetected)
+			return nil, types.NewError(errors.New(message), types.ErrorCodeSensitiveWordsDetected)
 		}
 	}
 
 	tokens, err := service.EstimateRequestToken(c, meta, info)
 	if err != nil {
-		return types.NewError(err, types.ErrorCodeCountTokenFailed)
+		return nil, types.NewError(err, types.ErrorCodeCountTokenFailed)
 	}
 	info.SetEstimatePromptTokens(tokens)
 
-	priceData, err := helper.ModelPriceHelper(c, info, tokens, meta)
+	billing := &RequestBilling{tokenMeta: meta}
+	if info.SupportsUpstreamCreditBilling() {
+		return billing, nil
+	}
+	return billing, billing.prepareModelPrice(c, info)
+}
+
+// PrepareForChannel reserves the selected attempt's quota in the same billing
+// session. A larger reservation from an earlier attempt is reconciled at settlement.
+func (b *RequestBilling) PrepareForChannel(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if !info.SupportsUpstreamCreditBilling() {
+		return service.PrepareTieredBillingForSelectedGroup(c, info)
+	}
+	settings, _ := common.GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
+	creditPrice := settings.UpstreamCreditPriceUSD
+	if creditPrice != nil && settings.ValidateUpstreamCreditPrice() != nil {
+		creditPrice = nil
+	}
+	if b.channelPrepared && !b.usedCredits && creditPrice == nil {
+		return service.PrepareTieredBillingForSelectedGroup(c, info)
+	}
+	b.channelPrepared = true
+	b.usedCredits = creditPrice != nil
+	if creditPrice == nil {
+		return b.prepareModelPrice(c, info)
+	}
+	// Keep the model price available as a fallback when upstream omits credits.
+	if apiErr := b.loadModelPrice(c, info); apiErr != nil {
+		return apiErr
+	}
+	quota, err := common.QuotaRoundStrict(*creditPrice * common.QuotaPerUnit)
+	if err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest)
+	}
+	// Reserve the price of one credit. The upstream reports the final quantity
+	// only after execution, so settlement can atomically reserve a difference.
+	previousForce := info.ForcePreConsume
+	info.ForcePreConsume = true
+	defer func() { info.ForcePreConsume = previousForce }()
+	return service.PreConsumeBilling(c, max(1, quota), info)
+}
+
+func (b *RequestBilling) loadModelPrice(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	_, err := helper.ModelPriceHelper(c, info, info.GetEstimatePromptTokens(), b.tokenMeta)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest))
 	}
-	if priceData.FreeModel {
+	return nil
+}
+
+func (b *RequestBilling) prepareModelPrice(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if apiErr := b.loadModelPrice(c, info); apiErr != nil {
+		return apiErr
+	}
+	if info.PriceData.FreeModel {
 		logger.LogInfo(c, common.LogText("model %s is free, skipping pre-consume", info.OriginModelName))
 		return nil
 	}
-	return service.PreConsumeBilling(c, priceData.QuotaToPreConsume, info)
+	return service.PreConsumeBilling(c, info.PriceData.QuotaToPreConsume, info)
 }
 
 // RefundFailedRequestBilling applies the common final-failure policy after all

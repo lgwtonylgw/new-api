@@ -66,6 +66,7 @@ type textQuotaSummary struct {
 	ToolSurchargeItems     []ToolSurchargeItem
 	ToolCallSurchargeQuota decimal.Decimal
 	FixedPriceBilling      bool
+	UpstreamCreditPriceUSD float64
 }
 
 // hasBillableUsage reports whether this request should incur any charge.
@@ -74,7 +75,7 @@ type textQuotaSummary struct {
 // surcharge (e.g. /v1/alpha/search returns no usage but bills one web_search
 // call), so token count alone is not sufficient to decide.
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.FixedPriceBilling || s.TotalTokens > 0 ||
+	return s.UpstreamCreditPriceUSD > 0 || s.FixedPriceBilling || s.TotalTokens > 0 ||
 		(s.IsClaudeUsageSemantic && (s.CacheTokens > 0 || s.CacheCreationTokens > 0 ||
 			s.CacheCreationTokens5m > 0 || s.CacheCreationTokens1h > 0)) ||
 		!s.ToolCallSurchargeQuota.IsZero()
@@ -266,6 +267,16 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	if !summary.IsClaudeUsageSemantic && !legacyClaudeDerived {
 		summary.CacheCreationTokens12h = usage.PromptTokensDetails.CacheWrite12hTokens()
 	}
+	if price := relayInfo.UpstreamCreditPriceUSD(); price != nil && relayInfo.UpstreamCredits != nil {
+		summary.UpstreamCreditPriceUSD = *price
+		quota, clamp := common.QuotaFromDecimalChecked(decimal.NewFromFloat(*relayInfo.UpstreamCredits).
+			Mul(decimal.NewFromFloat(*price)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)).
+			Round(0))
+		summary.Quota = quota
+		noteQuotaClamp(relayInfo, clamp)
+		return summary
+	}
 	isOpenRouterClaudeBilling := relayInfo.ChannelMeta != nil &&
 		relayInfo.ChannelType == constant.ChannelTypeOpenRouter &&
 		summary.IsClaudeUsageSemantic
@@ -420,7 +431,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if billingUsage == nil && snap != nil && billingexpr.UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
 		billingUsage = &dto.Usage{PromptTokens: summary.PromptTokens, CompletionTokens: summary.CompletionTokens, TotalTokens: summary.TotalTokens}
 	}
-	if billingUsage != nil {
+	if billingUsage != nil && summary.UpstreamCreditPriceUSD == 0 {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
 			tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
@@ -455,16 +466,19 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		extraContent = append(extraContent, common.NewMessage("Audio input cost {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaFromDecimal(q))}))
 	}
 
+	requestedQuota := summary.Quota
+	chargedQuota, settleErr := settleTextOrAudioBilling(ctx, relayInfo, requestedQuota)
+	summary.Quota = chargedQuota
+	if settleErr != nil {
+		logger.LogError(ctx, common.LogText("error settling billing: %s", settleErr.Error()))
+	}
+
 	if !summary.hasBillableUsage() {
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
 	} else {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
-	}
-
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
-		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 
 	logModel := summary.ModelName
@@ -535,10 +549,20 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		// prompt/cache fields here, otherwise old upstream payloads may be double-counted.
 		other.SetPublic("input_tokens_total", billingUsage.InputTokens)
 	}
-	if tieredBillingApplied {
+	if summary.UpstreamCreditPriceUSD > 0 {
+		other.SetPublic("billing_mode", "upstream_credit")
+		other.SetPublic("upstream_credits", *relayInfo.UpstreamCredits)
+		other.SetPublic("upstream_credit_price_usd", summary.UpstreamCreditPriceUSD)
+	} else if tieredBillingApplied {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	} else if group := relayInfo.PriceData.GroupRatioInfo; relayInfo.PriceData.UsePrice && group.ImageGroupRatio != nil {
 		setImageGroupRatioLogInfo(other, *group.ImageGroupRatio)
+	}
+	if summary.UpstreamCreditPriceUSD == 0 && relayInfo.UpstreamCreditPriceUSD() != nil {
+		other.SetPublic("upstream_credit_fallback", true)
+	}
+	if chargedQuota < requestedQuota {
+		other.SetAdmin("upstream_credit_uncollected_quota", requestedQuota-chargedQuota)
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)

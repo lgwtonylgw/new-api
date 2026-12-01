@@ -1011,6 +1011,14 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelOtherSettings.ValidateToolLossPolicy(); err != nil {
 		return err
 	}
+	if err := channelOtherSettings.ValidateUpstreamCreditPrice(); err != nil {
+		return err
+	}
+	if price := channelOtherSettings.UpstreamCreditPriceUSD; price != nil {
+		if _, err := common.QuotaRoundStrict(*price * common.QuotaPerUnit); err != nil {
+			return fmt.Errorf("upstream credit price exceeds the per-request quota limit")
+		}
+	}
 	if preset := common.GetAdvancedCustomPreset(channel.Type); preset != nil {
 		channelOtherSettings.AdvancedCustom = preset
 	}

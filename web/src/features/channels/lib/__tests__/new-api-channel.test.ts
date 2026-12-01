@@ -32,6 +32,7 @@ import {
   channelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
 } from '../channel-form'
 import {
   getChannelPluginExtensions,
@@ -53,6 +54,36 @@ function newAPIForm(baseUrl: string) {
 }
 
 describe('New API channel', () => {
+  test('preserves a configured credit price and clears it when the field is blank', () => {
+    const channel = channelSchema.parse({
+      id: 1,
+      name: 'Credit channel',
+      key: '',
+      type: CHANNEL_TYPE_NEW_API,
+      status: 1,
+      created_time: 0,
+      test_time: 0,
+      response_time: 0,
+      balance_updated_time: 0,
+      settings: '{"upstream_credit_price_usd":0.06,"allow_service_tier":true}',
+    })
+    const values = transformChannelToFormDefaults(channel)
+    expect(values.upstream_credit_price_usd).toBe('0.06')
+    expect(
+      transformFormDataToUpdatePayload(values, channel.id).settings
+    ).toEqual(expect.stringContaining('"upstream_credit_price_usd":0.06'))
+    const cleared = transformFormDataToUpdatePayload(
+      { ...values, upstream_credit_price_usd: '' },
+      channel.id
+    )
+    expect(JSON.parse(cleared.settings ?? '{}')).toMatchObject({
+      allow_service_tier: true,
+    })
+    expect(JSON.parse(cleared.settings ?? '{}')).not.toHaveProperty(
+      'upstream_credit_price_usd'
+    )
+  })
+
   test('registers selection, ordering, model discovery, and icon metadata', () => {
     const option = CHANNEL_TYPE_OPTIONS.find(
       (item) => item.value === CHANNEL_TYPE_NEW_API

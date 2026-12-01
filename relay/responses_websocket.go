@@ -232,7 +232,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	modelName := create.Request.Model
 	started := time.Now()
 	var info *relaycommon.RelayInfo
-	billingPrepared := false
+	var requestBilling *RequestBilling
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			apiErr = types.NewError(fmt.Errorf("responses websocket call panic: %v", recovered), types.ErrorCodeBadResponse, types.ErrOptionWithSkipRetry())
@@ -245,7 +245,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		// Settlement already marks the request policy successful, and nothing
 		// reads a termination decision after this point on the WebSocket path,
 		// so neither policy record belongs here.
-		if info != nil && billingPrepared {
+		if info != nil && requestBilling != nil {
 			apiErr = RefundFailedRequestBilling(c, info, apiErr)
 		}
 	}()
@@ -269,10 +269,12 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 		info.IsStream = true
 		common.SetContextKey(c, appconstant.ContextKeyIsStream, true)
-		if apiErr = PrepareRequestBilling(c, info); apiErr != nil {
+		if requestBilling, apiErr = PrepareRequestBilling(c, info); apiErr != nil {
 			return apiErr
 		}
-		billingPrepared = true
+		if apiErr = requestBilling.PrepareForChannel(c, info); apiErr != nil {
+			return apiErr
+		}
 		var payload []byte
 		payload, apiErr = buildResponsesWSCreatePayload(c, info, create.Request, create.Generate, create.StreamID)
 		if apiErr != nil {
@@ -295,15 +297,14 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				info = relaycommon.GenRelayInfoResponses(c, &create.Request)
 				info.IsStream = true
 				common.SetContextKey(c, appconstant.ContextKeyIsStream, true)
-				if apiErr = PrepareRequestBilling(c, info); apiErr != nil {
+				if requestBilling, apiErr = PrepareRequestBilling(c, info); apiErr != nil {
 					return apiErr
 				}
-				billingPrepared = true
 			} else {
 				info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
-				if apiErr = service.PrepareTieredBillingForSelectedGroup(c, info); apiErr != nil {
-					return apiErr
-				}
+			}
+			if apiErr = requestBilling.PrepareForChannel(c, info); apiErr != nil {
+				return apiErr
 			}
 			info.RetryIndex = retry.GetRetry()
 			policy.BeginAttempt(channel, info.UsingGroup)
@@ -459,6 +460,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			switch event.Type {
 			case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
+				info.ObserveUpstreamCredits(string(incoming.body), true)
 				if event.Response != nil {
 					s.lastResponseID = event.Response.ID
 				}
