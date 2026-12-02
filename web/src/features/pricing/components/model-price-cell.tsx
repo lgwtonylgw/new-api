@@ -35,6 +35,7 @@ import { isTokenBasedModel, supportsImagePricing } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
+import { ModelCreditPrice } from './model-credit-price'
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit
@@ -44,11 +45,25 @@ export type ModelPriceCellOptions = {
   selectedGroup?: string
 }
 
-export function ModelPriceCell(props: {
+type ModelPriceCellProps = {
   model: PricingModel
   options?: ModelPriceCellOptions
   showExpression?: boolean
-}) {
+}
+
+export function ModelPriceCell(props: ModelPriceCellProps) {
+  return (
+    <span className='block min-w-0 space-y-2'>
+      <ModelCreditPrice
+        model={props.model}
+        selectedGroup={props.options?.selectedGroup}
+      />
+      <ModelStandardPriceCell {...props} />
+    </span>
+  )
+}
+
+function ModelStandardPriceCell(props: ModelPriceCellProps) {
   const { t, i18n } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
   const currencyLabel =

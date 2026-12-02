@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"net/http"
+	"strconv"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -29,6 +33,25 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 		}
 		if len(groups) > 0 {
 			item.EnableGroup = groups
+			if len(item.UpstreamCreditPrices) > 0 {
+				prices := make(map[string]model.PricingCreditRange)
+				hasCreditPrice := false
+				for _, group := range groups {
+					// An "all" catalog marker can make a model visible without
+					// granting access to a channel group of that name.
+					if _, allowed := usableGroup[group]; !allowed {
+						continue
+					}
+					if price, ok := item.UpstreamCreditPrices[group]; ok {
+						prices[group] = price
+						hasCreditPrice = hasCreditPrice || price.MinUSD > 0
+					}
+				}
+				item.UpstreamCreditPrices = nil
+				if hasCreditPrice {
+					item.UpstreamCreditPrices = prices
+				}
+			}
 			filtered = append(filtered, item)
 		}
 	}
@@ -67,8 +90,56 @@ func GetPricing(c *gin.Context) {
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
 		"auto_groups":        service.GetUserAutoGroup(userGroup),
+		"model_order":        service.BuildModelSquareOrder(pricing, operation_setting.GetModelSquareSetting()),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
+}
+
+type modelSquareUsage struct {
+	ModelName  string `json:"model_name"`
+	Icon       string `json:"icon,omitempty"`
+	VendorName string `json:"vendor_name,omitempty"`
+	VendorIcon string `json:"vendor_icon,omitempty"`
+	Requests   int64  `json:"requests"`
+	Tokens     int64  `json:"tokens"`
+}
+
+// GetModelSquareUsage lists every model of the model square, whichever group
+// can see it, with its usage for the order preview.
+func GetModelSquareUsage(c *gin.Context) {
+	days, err := strconv.Atoi(c.DefaultQuery("days", "7"))
+	if err != nil || !operation_setting.IsModelSquareSortDays(days) {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model square order setting"))
+		return
+	}
+	totals, err := service.GetModelUsageTotals(days)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	usage := make(map[string]model.ModelUsageTotal, len(totals))
+	for _, total := range totals {
+		usage[total.ModelName] = total
+	}
+	pricing := model.GetPricing()
+	vendors := make(map[int]model.PricingVendor)
+	for _, vendor := range model.GetVendors() {
+		vendors[vendor.ID] = vendor
+	}
+	rows := make([]modelSquareUsage, 0, len(pricing))
+	for _, item := range pricing {
+		vendor := vendors[item.VendorID]
+		total := usage[item.ModelName]
+		rows = append(rows, modelSquareUsage{
+			ModelName:  item.ModelName,
+			Icon:       item.Icon,
+			VendorName: vendor.Name,
+			VendorIcon: vendor.Icon,
+			Requests:   total.Requests,
+			Tokens:     total.Tokens,
+		})
+	}
+	common.ApiSuccess(c, rows)
 }
 
 func ResetModelRatio(c *gin.Context) {

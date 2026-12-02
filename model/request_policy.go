@@ -254,5 +254,6 @@ func UpdateRequestPolicyOptions(values map[string]string) error {
 		}
 	}
 	requestPolicySnapshot.Store(snapshot)
+	PublishConfigChange(ConfigTopicOptions)
 	return nil
 }

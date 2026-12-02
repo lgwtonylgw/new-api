@@ -18,13 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   SORT_OPTIONS,
+  MODEL_ORDER_SORTS,
   FILTER_ALL,
   QUOTA_TYPES,
   QUOTA_TYPE_VALUES,
   ENDPOINT_TYPES,
+  type SortOption,
 } from '../constants'
-import type { PricingModel } from '../types'
+import type { ModelOrder, PricingModel } from '../types'
 import { hasTaskUsageSchema } from './dynamic-price'
+import { getSortPrice, PRICE_SORTS } from './price-sort'
 
 // ----------------------------------------------------------------------------
 // Filter Utilities
@@ -105,11 +108,18 @@ export function filterByEndpointType(
   )
 }
 
-/**
- * Get model price for sorting
- */
-function getModelPrice(model: PricingModel): number {
-  return model.quota_type === 0 ? model.model_ratio : model.model_price || 0
+function compareModelNames(a: PricingModel, b: PricingModel): number {
+  return (a.model_name || '').localeCompare(b.model_name || '')
+}
+
+export function compareModelUsage(
+  a: { name: string; usage: number },
+  b: { name: string; usage: number }
+): number {
+  if (a.usage !== b.usage) return b.usage - a.usage
+  if (a.usage === 0) return a.name.localeCompare(b.name)
+  if (a.name === b.name) return 0
+  return a.name < b.name ? -1 : 1
 }
 
 /**
@@ -117,23 +127,40 @@ function getModelPrice(model: PricingModel): number {
  */
 export function sortModels(
   models: PricingModel[],
-  sortBy: string
+  sortBy: string,
+  modelOrder?: ModelOrder,
+  group?: string
 ): PricingModel[] {
   const sorted = [...models]
 
-  switch (sortBy) {
-    case SORT_OPTIONS.NAME:
-      sorted.sort((a, b) =>
-        (a.model_name || '').localeCompare(b.model_name || '')
-      )
-      break
-    case SORT_OPTIONS.PRICE_LOW:
-      sorted.sort((a, b) => getModelPrice(a) - getModelPrice(b))
-      break
-    case SORT_OPTIONS.PRICE_HIGH:
-      sorted.sort((a, b) => getModelPrice(b) - getModelPrice(a))
-      break
+  if (MODEL_ORDER_SORTS.has(sortBy)) {
+    const order = modelOrder?.[sortBy as keyof ModelOrder] ?? []
+    const rank = new Map(order.map((name, index) => [name, index]))
+    return sorted.sort(
+      (a, b) =>
+        (rank.get(a.model_name) ?? order.length) -
+          (rank.get(b.model_name) ?? order.length) || compareModelNames(a, b)
+    )
   }
+
+  const priceSort = PRICE_SORTS[sortBy as SortOption]
+  if (priceSort) {
+    const priced = new Map(
+      sorted.map((model) => [model, getSortPrice(model, priceSort.kind, group)])
+    )
+    return sorted.sort((a, b) => {
+      const left = priced.get(a)
+      const right = priced.get(b)
+      const hasLeft = left !== undefined && Number.isFinite(left)
+      const hasRight = right !== undefined && Number.isFinite(right)
+      if (!hasLeft || !hasRight) {
+        return Number(hasRight) - Number(hasLeft) || compareModelNames(a, b)
+      }
+      return priceSort.direction * (left - right) || compareModelNames(a, b)
+    })
+  }
+
+  if (sortBy === SORT_OPTIONS.NAME) sorted.sort(compareModelNames)
 
   return sorted
 }
@@ -151,6 +178,7 @@ export function filterAndSortModels(
     endpointType: string
     tag: string
     sortBy: string
+    modelOrder?: ModelOrder
   }
 ): PricingModel[] {
   let result = filterBySearch(models, filters.search)
@@ -159,7 +187,7 @@ export function filterAndSortModels(
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)
-  result = sortModels(result, filters.sortBy)
+  result = sortModels(result, filters.sortBy, filters.modelOrder, filters.group)
 
   return result
 }
@@ -190,7 +218,7 @@ export function extractAllTags(models: PricingModel[]): string[] {
     }
   })
 
-  return Array.from(tagSet).sort((a, b) => a.localeCompare(b))
+  return [...tagSet].sort((a, b) => a.localeCompare(b))
 }
 
 /**

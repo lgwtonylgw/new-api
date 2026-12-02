@@ -202,6 +202,12 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	if err := ReloadOptionsFromDatabase(); err != nil {
+		common.SysError(common.LogText("failed to reload options: %v", err))
+	}
+}
+
+func ReloadOptionsFromDatabase() error {
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
 	defer func() {
@@ -211,7 +217,10 @@ func loadOptionsFromDatabase() {
 	}()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
-	options, _ := AllOption()
+	options, err := AllOption()
+	if err != nil {
+		return err
+	}
 	passkeyOptions := make(map[string]string)
 	for _, option := range options {
 		if option.Key == requiredEmailVerificationMigrationKey {
@@ -227,6 +236,8 @@ func loadOptionsFromDatabase() {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
+	InvalidatePricingCache()
+	return nil
 }
 
 func SyncOptions(frequency int) {
@@ -238,6 +249,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == operation_setting.ModelSquareOrderOptionKey {
+		return operation_setting.ValidateModelSquareOrder(value)
+	}
 	if err := operation_setting.ValidateEpaySignOption(key, value); err != nil {
 		return err
 	}
@@ -269,6 +283,9 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if key == operation_setting.ModelSquareOrderOptionKey {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
 	}
@@ -287,12 +304,17 @@ func UpdateOption(key string, value string) error {
 		Key: key,
 	}
 	// https://gorm.io/docs/update.html#Save-All-Fields
-	DB.FirstOrCreate(&option, Option{Key: key})
+	if err := DB.FirstOrCreate(&option, Option{Key: key}).Error; err != nil {
+		return err
+	}
 	option.Value = value
 	// Save is a combination function.
 	// If save value does not contain primary key, it will execute Create,
 	// otherwise it will execute Update (with all fields).
-	DB.Save(&option)
+	if err := DB.Save(&option).Error; err != nil {
+		return err
+	}
+	PublishConfigChange(ConfigTopicOptions)
 	// Update OptionMap
 	return updateOptionMap(key, value)
 }
@@ -353,6 +375,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if err != nil {
 		return err
 	}
+	PublishConfigChange(ConfigTopicOptions)
 	performanceValues := make(map[string]string)
 	for k, v := range values {
 		if configKey, ok := strings.CutPrefix(k, "performance_setting."); ok {

@@ -192,9 +192,20 @@ describe('pricing controls', () => {
     render(<PricingToolbar {...props} />)
     await user.click(screen.getByRole('button', { name: 'Name' }))
     await user.click(
-      screen.getByRole('menuitem', { name: 'Price: Low to High' })
+      screen.getByRole('menuitem', { name: 'Input Price: Low to High' })
     )
-    expect(props.onSortChange).toHaveBeenCalledWith('price-low')
+    expect(props.onSortChange).toHaveBeenCalledWith('input-price-low')
+  })
+
+  it('offers the recommended and usage sorts in the shared dropdown', async () => {
+    const props = { ...toolbarProps(), sortBy: 'recommended' }
+    const user = userEvent.setup()
+    render(<PricingToolbar {...props} />)
+
+    await user.click(screen.getByRole('button', { name: 'Recommended' }))
+    expect(screen.getByRole('menuitem', { name: 'Most tokens' })).toBeVisible()
+    await user.click(screen.getByRole('menuitem', { name: 'Most requests' }))
+    expect(props.onSortChange).toHaveBeenCalledWith('requests')
   })
 
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {

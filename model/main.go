@@ -374,6 +374,7 @@ func migrateDB() error {
 		&SystemMetric{},
 		&SystemTask{},
 		&SystemTaskLock{},
+		&ConfigRevision{},
 		&CasbinRule{},
 		&AuthzRole{},
 		&UserAccessToken{},

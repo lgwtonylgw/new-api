@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert/convmeta"
+	sharedclaude "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/shared/claude"
 	sharedgemini "github.com/QuantumNous/new-api/relaykit/relayconvert/internal/shared/gemini"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -538,6 +539,14 @@ func attachClaudeRequest(request any, set Set, options *convmeta.Options) (any, 
 			inputSchema, err := functionParametersMap(parameters)
 			if err != nil {
 				return nil, diagnostics, fmt.Errorf("tools[%d].input_schema: %w", index, err)
+			}
+			inputSchema, flattened := sharedclaude.FlattenInputSchema(inputSchema)
+			if len(flattened) > 0 {
+				diagnostics = append(diagnostics, presentationLoss(
+					fmt.Sprintf("tools[%d].input_schema", index),
+					"claude_top_level_schema_union_flattened",
+					fmt.Sprintf("Claude input_schema does not support %s at the top level; the branches were merged into one object schema", strings.Join(flattened, ", ")),
+				))
 			}
 			tools = append(tools, &dto.Tool{
 				Name:        definition.Function.Name,

@@ -367,6 +367,96 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
+const creditModel: PricingModel = {
+  id: 2,
+  model_name: 'kiro-example',
+  quota_type: 0,
+  model_ratio: 1,
+  completion_ratio: 1,
+  enable_groups: ['default', 'premium', 'standard'],
+  group_ratio: { default: 1, premium: 3, standard: 2 },
+  upstream_credit_prices: {
+    default: { min_usd: 0.06, max_usd: 0.09, has_model_pricing: true },
+    premium: { min_usd: 0.12, max_usd: 0.12 },
+    standard: { has_model_pricing: true },
+  },
+}
+
+it('shows the selected group credit range on cards and the visible range with all groups', () => {
+  const onClick = vi.fn()
+  const view = render(
+    <ModelCard model={creditModel} selectedGroup='default' onClick={onClick} />
+  )
+  expect(screen.getByText(/0\.06\s*–\s*0\.09 USD \/ credit/)).toBeVisible()
+  expect(screen.getByText('Some channels use model pricing')).toBeVisible()
+
+  view.rerender(
+    <ModelCard model={creditModel} selectedGroup='all' onClick={onClick} />
+  )
+  expect(screen.getByText(/0\.06\s*–\s*0\.12 USD \/ credit/)).toBeVisible()
+})
+
+it('shows the configured USD unit price in the table without applying group or recharge rates', () => {
+  const view = render(
+    <ModelPriceCell
+      model={creditModel}
+      options={{
+        selectedGroup: 'premium',
+        showRechargePrice: true,
+        priceRate: 4,
+      }}
+    />
+  )
+  expect(screen.getByText('0.12 USD / credit')).toBeVisible()
+  expect(
+    screen.queryByText('Some channels use model pricing')
+  ).not.toBeInTheDocument()
+
+  view.rerender(
+    <ModelPriceCell
+      model={creditModel}
+      options={{ selectedGroup: 'standard' }}
+    />
+  )
+  expect(
+    screen.queryByText('Credit price')
+  ).not.toBeInTheDocument()
+})
+
+it('lists credit quotes by group in model details and explains the model price fallback', () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={creditModel}
+        groupRatio={{ default: 1, premium: 3, standard: 2 }}
+        usableGroup={{
+          default: { desc: '', ratio: 1 },
+          premium: { desc: '', ratio: 3 },
+          standard: { desc: '', ratio: 2 },
+        }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={7}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+  expect(
+    screen.getByRole('heading', { name: 'Credit prices by group' })
+  ).toBeVisible()
+  expect(screen.getByText(/0\.06\s*–\s*0\.09 USD \/ credit/)).toBeVisible()
+  expect(screen.getByText('0.12 USD / credit')).toBeVisible()
+  expect(
+    screen.getByText('Requests without reported credits use model pricing.')
+  ).toBeVisible()
+})
+
 it('refreshes memoized provider prices when the group or display currency changes', () => {
   const previous = useSystemConfigStore.getState().config.currency
   useSystemConfigStore

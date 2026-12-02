@@ -27,6 +27,7 @@ type PricingPluginVariant struct {
 }
 
 type Pricing struct {
+	UpstreamCreditPrices   map[string]PricingCreditRange        `json:"upstream_credit_prices,omitempty"`
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`
@@ -309,12 +310,39 @@ func updatePricing() {
 	advancedCustomConfigs := loadPricingAdvancedCustomConfigs(enableAbilities)
 	pluginGeneration := jsplugin.DefaultRegistry.Generation()
 	pluginSettings := make(map[int]dto.ChannelSettings)
+	channelCreditPrices := getChannelCreditPrices()
+	modelCreditPrices := make(map[string]map[string]PricingCreditRange)
 	groupModelSupportEndpointTypes = make(map[string]map[string][]constant.EndpointType)
 
 	// 先根据已有能力填充原生端点
 	for _, ability := range enableAbilities {
 		endpoints := modelSupportEndpointsStr[ability.Model]
 		channelTypes := getPricingEndpointTypesForAbility(ability, advancedCustomConfigs, pluginSettings, pluginGeneration)
+		if len(channelCreditPrices) > 0 && ability.ChannelStatus == common.ChannelStatusEnabled {
+			prices := modelCreditPrices[ability.Model]
+			if prices == nil {
+				prices = make(map[string]PricingCreditRange)
+				modelCreditPrices[ability.Model] = prices
+			}
+			channelPricing := channelCreditPrices[ability.ChannelId]
+			price := channelPricing.price
+			if price > 0 {
+				modelName := ability.Model
+				var cyclicMapping bool
+				if len(channelPricing.modelMapping) > 0 {
+					modelName, cyclicMapping = followChannelModelMapping(channelPricing.modelMapping, modelName)
+				}
+				usesTaskChannel := func(plugin *jsplugin.LoadedPlugin) bool {
+					return slices.Contains(plugin.Meta.ChannelTypes, ability.ChannelType)
+				}
+				taskModel := slices.ContainsFunc(pluginGeneration.PluginsByModel(ability.Model), usesTaskChannel) ||
+					(modelName != ability.Model && slices.ContainsFunc(pluginGeneration.PluginsByModel(modelName), usesTaskChannel))
+				if cyclicMapping || isKnownEmbeddingModel(modelName) || taskModel || !slices.ContainsFunc(channelTypes, isCreditPricingEndpoint) {
+					price = 0
+				}
+			}
+			prices[ability.Group] = prices[ability.Group].withChannelPrice(price)
+		}
 		if groupModelSupportEndpointTypes[ability.Group] == nil {
 			groupModelSupportEndpointTypes[ability.Group] = make(map[string][]constant.EndpointType)
 		}
@@ -423,6 +451,17 @@ func updatePricing() {
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
+		}
+		declaredEndpoints := customEndpointTypes[model]
+		embeddingOnly := slices.Contains(declaredEndpoints, constant.EndpointTypeEmbeddings) &&
+			!slices.ContainsFunc(declaredEndpoints, isCreditPricingEndpoint)
+		if !embeddingOnly {
+			for _, price := range modelCreditPrices[model] {
+				if price.MinUSD > 0 {
+					pricing.UpstreamCreditPrices = modelCreditPrices[model]
+					break
+				}
+			}
 		}
 
 		// 补充模型元数据（描述、标签、供应商、状态）

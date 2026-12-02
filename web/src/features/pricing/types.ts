@@ -55,7 +55,14 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+export type PricingCreditRange = {
+  min_usd?: number
+  max_usd?: number
+  has_model_pricing?: boolean
+}
+
 export type PricingModel = {
+  upstream_credit_prices?: Record<string, PricingCreditRange>
   billing_plugin_variants?: BillingPluginVariant[]
   id: number
   model_name: string
@@ -122,6 +129,9 @@ export type ModelCapability =
   | 'caching'
   | 'embeddings'
 
+/** Model names in each server-ordered sort; unlisted models follow by name. */
+export type ModelOrder = Record<'recommended' | 'requests' | 'tokens', string[]>
+
 export type PricingData = {
   success: boolean
   message?: string
@@ -132,6 +142,7 @@ export type PricingData = {
   usable_group: Record<string, { desc: string; ratio: number }>
   supported_endpoint: Record<string, string>
   auto_groups: string[]
+  model_order?: ModelOrder
 }
 
 export type TokenUnit = 'M' | 'K'

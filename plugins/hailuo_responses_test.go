@@ -63,6 +63,11 @@ func TestHailuoUsageProfilesPerModel(t *testing.T) {
 			resolutions: []string{"768P", "2K"},
 		},
 		{
+			models:      []string{"MiniMax-H3-Max"},
+			fields:      []string{"input_images", "input_video_seconds", "resolution", "seconds"},
+			resolutions: []string{"480P", "768P"},
+		},
+		{
 			models:      []string{"MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"},
 			fields:      []string{"resolution", "seconds"},
 			resolutions: []string{"768P", "1080P"},
@@ -367,6 +372,25 @@ func TestHailuoH3RejectsOutOfContractRequests(t *testing.T) {
 			require.ErrorContains(t, err, testCase.wantErr)
 		})
 	}
+	for _, testCase := range []struct {
+		name    string
+		request map[string]any
+		wantErr string
+	}{
+		{"H3-Max duration below its minimum", map[string]any{"prompt": "p", "duration": 4}, "MiniMax-H3-Max duration must be an integer between 5 and 15"},
+		{"H3-Max does not render 2K", map[string]any{"prompt": "p", "size": "2K"}, "MiniMax-H3-Max resolution must be 480P or 768P"},
+		{"H3-Max rejects a partial resolution match", map[string]any{"prompt": "p", "resolution": "1480P"}, "MiniMax-H3-Max resolution must be 480P or 768P"},
+		{"H3-Max rejects an unsupported short side", map[string]any{"prompt": "p", "size": "800x1480"}, "MiniMax-H3-Max resolution must be 480P or 768P"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := hailuoH3SubmitContext(testCase.request)
+			ctx["upstreamModel"] = "MiniMax-H3-Max"
+			_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.ErrorContains(t, err, testCase.wantErr)
+			_, err = plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+			require.ErrorContains(t, err, testCase.wantErr)
+		})
+	}
 }
 
 // The /v1 models keep the flat request shape and endpoint.
@@ -380,6 +404,33 @@ func TestHailuoLegacySubmitRequestUnchanged(t *testing.T) {
 	body, err := common.Marshal(descriptor["body"])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"model":"MiniMax-Hailuo-2.3","prompt":"p","duration":10,"resolution":"768P"}`, string(body))
+}
+
+func TestHailuoH3MaxBuildSubmitRequest(t *testing.T) {
+	plugin := loadHailuoPlugin(t)
+	ctx := hailuoH3SubmitContext(map[string]any{"prompt": "p", "duration": 5, "size": "480P"})
+	ctx["upstreamModel"] = "MiniMax-H3-Max"
+
+	request := callHailuoHook(t, plugin, "buildSubmitRequest", ctx)
+	require.Contains(t, request["url"], "/v2/video_generation")
+	body, ok := request["body"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "MiniMax-H3-Max", body["model"])
+	assert.Equal(t, "480P", body["resolution"])
+	assert.Equal(t, float64(5), body["duration"])
+
+	for _, size := range []string{"854x480", "480x854", "480"} {
+		t.Run(size, func(t *testing.T) {
+			dimensionCtx := hailuoH3SubmitContext(map[string]any{"prompt": "p", "duration": 5, "size": size})
+			dimensionCtx["upstreamModel"] = "MiniMax-H3-Max"
+			descriptor := callHailuoHook(t, plugin, "buildSubmitRequest", dimensionCtx)
+			body, ok := descriptor["body"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "480P", body["resolution"])
+			facts := callHailuoHook(t, plugin, "extractUsage", dimensionCtx)
+			assert.Equal(t, body["resolution"], facts["resolution"])
+		})
+	}
 }
 
 func TestHailuoQueryRequestEndpointByModel(t *testing.T) {
@@ -406,7 +457,7 @@ func TestHailuoQueryRequestEndpointByModel(t *testing.T) {
 		},
 		{
 			name: "a channel-mapped alias resolves through the upstream model",
-			ctx:  map[string]any{"taskId": "t1", "model": "h3", "upstreamModel": "MiniMax-H3"},
+			ctx:  map[string]any{"taskId": "t1", "model": "h3-max", "upstreamModel": "MiniMax-H3-Max"},
 			want: "https://api.minimax.example/v2/query/video_generation/t1",
 		},
 	}
@@ -489,6 +540,9 @@ func TestHailuoExtractUsageFacts(t *testing.T) {
 		}}, map[string]any{
 			"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(15),
 		}},
+		{"H3-Max 480P", "MiniMax-H3-Max", map[string]any{"prompt": "p", "duration": 5, "size": "480P"}, map[string]any{
+			"seconds": float64(5), "resolution": "480P", "input_images": float64(0), "input_video_seconds": float64(0),
+		}},
 		{"legacy model", "MiniMax-Hailuo-2.3", map[string]any{"prompt": "p", "duration": 10}, map[string]any{
 			"seconds": float64(10), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0),
 		}},
@@ -506,9 +560,10 @@ func TestHailuoExtractUsageFacts(t *testing.T) {
 func TestHailuoH3CompletionUsageFacts(t *testing.T) {
 	plugin := loadHailuoPlugin(t)
 	testCases := []struct {
-		name string
-		body string
-		want map[string]any
+		name  string
+		model string
+		body  string
+		want  map[string]any
 	}{
 		{
 			name: "actual usage replaces submission estimates",
@@ -519,6 +574,18 @@ func TestHailuoH3CompletionUsageFacts(t *testing.T) {
 			name: "zero actual usage is retained for settlement",
 			body: `{"task":{"id":"1","status":"succeeded","resolution":"768P","usage":{"output_seconds":4,"input_seconds":0,"input_image_count":0}}}`,
 			want: map[string]any{"seconds": float64(4), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0)},
+		},
+		{
+			name:  "H3-Max settles at 480P",
+			model: "MiniMax-H3-Max",
+			body:  `{"task":{"id":"1","status":"succeeded","resolution":"480P","usage":{"output_seconds":5,"input_seconds":0,"input_image_count":0}}}`,
+			want:  map[string]any{"seconds": float64(5), "resolution": "480P", "input_images": float64(0), "input_video_seconds": float64(0)},
+		},
+		{
+			name:  "H3-Max keeps the reservation for invalid output facts",
+			model: "MiniMax-H3-Max",
+			body:  `{"task":{"id":"1","status":"succeeded","resolution":"2K","usage":{"output_seconds":4}}}`,
+			want:  nil,
 		},
 		{
 			name: "zero output cannot erase the submission reservation",
@@ -540,7 +607,12 @@ func TestHailuoH3CompletionUsageFacts(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			var body any
 			require.NoError(t, common.UnmarshalJsonStr(testCase.body, &body))
-			assert.Equal(t, testCase.want, callHailuoHook(t, plugin, "extractUsageOnComplete", nil, nil, body))
+			got := callHailuoHook(t, plugin, "extractUsageOnComplete", map[string]any{"upstreamModel": testCase.model}, nil, body)
+			if testCase.want == nil {
+				assert.Nil(t, got)
+				return
+			}
+			assert.Equal(t, testCase.want, got)
 		})
 	}
 

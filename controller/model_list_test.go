@@ -195,7 +195,10 @@ func modelSquareData[T any](t *testing.T, handler gin.HandlerFunc, path, userGro
 func TestModelSquareGroupVisibility(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalRatios := ratio_setting.GroupRatio2JSONString()
+	originalDataExport := common.DataExportEnabled
+	common.DataExportEnabled = false
 	t.Cleanup(func() {
+		common.DataExportEnabled = originalDataExport
 		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
 		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
 	})
@@ -257,6 +260,166 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Len(t, dashboard.Models, 2)
 			require.NotNil(t, dashboard.Summary)
 			assert.Equal(t, 33.33, dashboard.Summary.SuccessRate)
+		})
+	}
+}
+
+func TestModelSquareCreditPricesByVisibleGroup(t *testing.T) {
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalExport := common.DataExportEnabled
+	common.DataExportEnabled = false
+	t.Cleanup(func() {
+		common.DataExportEnabled = originalExport
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+	})
+
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public","standard":"Standard"}`))
+			t.Cleanup(model.InvalidatePricingCache)
+
+			addChannel := func(group, models, settings string, status int) model.Channel {
+				t.Helper()
+				channel := model.Channel{
+					Name: group, Key: "fixture", Type: constant.ChannelTypeOpenAI, Group: group,
+					Models: models, Status: status, OtherSettings: settings,
+				}
+				require.NoError(t, channel.Insert())
+				return channel
+			}
+			enabled := common.ChannelStatusEnabled
+			primary := addChannel("default", "shared,single,gpt-image-1,sora-2,text-embedding-3-small,mapped-vector,catalog-vector", `{"upstream_credit_price_usd":0.06}`, enabled)
+			primary.ModelMapping = common.GetPointer(`{"mapped-vector":"alias-hop","alias-hop":"text-embedding-3-large"}`)
+			require.NoError(t, primary.Update())
+			require.NoError(t, db.Create(&model.Model{
+				ModelName: "catalog-vector", Status: 1, Endpoints: `{"embeddings":"/v1/embeddings"}`,
+			}).Error)
+			higher := addChannel("default", "shared", `{"upstream_credit_price_usd":0.09}`, enabled)
+			addChannel("default", "shared", "", enabled)
+			addChannel("standard", "shared", `{"upstream_credit_price_usd":0}`, enabled)
+			addChannel("internal", "shared,private-only", `{"upstream_credit_price_usd":0.8}`, enabled)
+			addChannel("all", "shared", `{"upstream_credit_price_usd":1.2}`, enabled)
+			disabled := addChannel("default", "shared", `{"upstream_credit_price_usd":3}`, common.ChannelStatusManuallyDisabled)
+			// Even a stale enabled ability cannot advertise a disabled channel's quote.
+			require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", disabled.Id).Update("enabled", true).Error)
+			model.InitChannelCache()
+
+			getPrices := func(userGroup string) map[string]model.Pricing {
+				return pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", userGroup))
+			}
+			guest := getPrices("")
+			assert.Equal(t, map[string]model.PricingCreditRange{
+				"default":  {MinUSD: 0.06, MaxUSD: 0.09, HasModelPricing: true},
+				"standard": {HasModelPricing: true},
+			}, guest["shared"].UpstreamCreditPrices)
+			assert.Equal(t, map[string]model.PricingCreditRange{"default": {MinUSD: 0.06, MaxUSD: 0.06}}, guest["single"].UpstreamCreditPrices)
+			assert.Empty(t, guest["gpt-image-1"].UpstreamCreditPrices)
+			assert.Empty(t, guest["sora-2"].UpstreamCreditPrices)
+			for _, name := range []string{"text-embedding-3-small", "mapped-vector", "catalog-vector"} {
+				require.Contains(t, guest, name)
+				assert.Empty(t, guest[name].UpstreamCreditPrices, name)
+			}
+			assert.NotContains(t, guest, "private-only")
+			member := getPrices("internal")
+			assert.Equal(t, model.PricingCreditRange{MinUSD: 0.8, MaxUSD: 0.8}, member["shared"].UpstreamCreditPrices["internal"])
+			assert.Equal(t, guest["shared"].UpstreamCreditPrices, getPrices("")["shared"].UpstreamCreditPrices)
+
+			higher.OtherSettings = `{"upstream_credit_price_usd":0.12}`
+			require.NoError(t, higher.Update())
+			model.InitChannelCache()
+			assert.Equal(t, 0.12, getPrices("")["shared"].UpstreamCreditPrices["default"].MaxUSD)
+		})
+	}
+}
+
+func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalDataExport := common.DataExportEnabled
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		common.DataExportEnabled = originalDataExport
+	})
+
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			// The service caches usage across databases, so usage ordering is
+			// covered in the service tests and the query is checked directly below.
+			common.DataExportEnabled = false
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+			vendor := model.Vendor{Name: "Acme", Icon: "Acme.Color"}
+			require.NoError(t, db.Create(&vendor).Error)
+			require.NoError(t, db.Create(&model.Model{ModelName: "vip-only", Icon: "Vip.Color", VendorID: vendor.Id, Status: 1}).Error)
+			require.NoError(t, db.Create(&[]model.Ability{
+				{Model: "alpha", Group: "default", ChannelId: 1, Enabled: true},
+				{Model: "gamma", Group: "default", ChannelId: 1, Enabled: true},
+				{Model: "vip-only", Group: "vip", ChannelId: 1, Enabled: true},
+			}).Error)
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+
+			manual := []string{"gamma", "alpha"}
+			for _, step := range []struct {
+				value    string
+				rejected bool
+				want     []string
+			}{
+				{want: []string{}},
+				{value: `{"sort_mode":"manual","sort_metric":"tokens","sort_days":7,"sort_models":["gamma","vip-only","alpha","gamma"]}`, want: manual},
+				{value: `{"sort_mode":"random","sort_metric":"tokens","sort_days":7,"sort_models":[]}`, rejected: true, want: manual},
+				{value: `{"sort_mode":"manual","sort_metric":"cost","sort_days":7,"sort_models":[]}`, rejected: true, want: manual},
+				{value: `{"sort_mode":"manual","sort_metric":"tokens","sort_days":3,"sort_models":[]}`, rejected: true, want: manual},
+				{value: `{"sort_mode":"manual","sort_metric":"tokens","sort_days":7,"sort_models":"gamma"}`, rejected: true, want: manual},
+			} {
+				if step.value != "" {
+					err := model.UpdateOption(operation_setting.ModelSquareOrderOptionKey, step.value)
+					if step.rejected {
+						require.Error(t, err, step.value)
+					} else {
+						require.NoError(t, err, step.value)
+					}
+				}
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/pricing", nil)
+				GetPricing(ctx)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				var response struct {
+					ModelOrder map[string][]string `json:"model_order"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				assert.Equal(t, map[string][]string{"recommended": step.want, "requests": {}, "tokens": {}}, response.ModelOrder, step.value)
+			}
+
+			// The admin preview offers the models of every group.
+			assert.ElementsMatch(t, []modelSquareUsage{
+				{ModelName: "alpha"},
+				{ModelName: "gamma"},
+				{ModelName: "vip-only", Icon: "Vip.Color", VendorName: "Acme", VendorIcon: "Acme.Color"},
+			}, modelSquareData[[]modelSquareUsage](t, GetModelSquareUsage, "/api/models/square_usage?days=7", ""))
+
+			require.NoError(t, db.AutoMigrate(&model.QuotaData{}))
+			now := time.Now().Unix()
+			require.NoError(t, db.Create(&[]model.QuotaData{
+				{UserID: 1, Username: "a", ModelName: "alpha", CreatedAt: now - 3600, Count: 3, TokenUsed: 100},
+				{UserID: 2, Username: "b", ModelName: "alpha", CreatedAt: now - 7200, Count: 2},
+				{UserID: 1, Username: "a", ModelName: "vip-only", CreatedAt: now - 3600, Count: 1},
+				{UserID: 1, Username: "a", ModelName: "gamma", CreatedAt: now - 8*24*3600, Count: 9, TokenUsed: 900},
+				{UserID: 1, Username: "a", ModelName: "", CreatedAt: now - 3600, Count: 4, TokenUsed: 40},
+			}).Error)
+			totals, err := model.GetModelUsageTotals(now-7*24*3600, now)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []model.ModelUsageTotal{
+				{ModelName: "alpha", Requests: 5, Tokens: 100},
+				{ModelName: "vip-only", Requests: 1},
+			}, totals)
 		})
 	}
 }

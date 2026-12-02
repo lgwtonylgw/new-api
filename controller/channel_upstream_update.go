@@ -569,7 +569,7 @@ func refreshChannelRuntimeCache() {
 					common.SysLog(common.LogText("InitChannelCache panic: %v", r))
 				}
 			}()
-			model.InitChannelCache()
+			model.ReloadAfterChannelChange()
 		}()
 	}
 }
