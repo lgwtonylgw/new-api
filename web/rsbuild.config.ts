@@ -29,6 +29,14 @@ export default defineConfig(({ envMode }) => {
     splitChunks: {
       preset: 'default',
       cacheGroups: {
+        // Split modules shared by async routes without merging unrelated routes.
+        'shared-async': {
+          chunks: 'async',
+          minChunks: 2,
+          minSize: 8192,
+          priority: -5,
+          reuseExistingChunk: true,
+        },
         'vendor-react': {
           test: /node_modules[\\/](react|react-dom)[\\/]/,
           name: 'vendor-react',

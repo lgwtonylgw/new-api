@@ -50,7 +50,6 @@ import {
   BillingTimeRangeFields,
 } from './billing-time-fields'
 
-import './visual-condition-tree.css'
 
 const OPERATORS: VisualComparison['operator'][] = [
   '<',
