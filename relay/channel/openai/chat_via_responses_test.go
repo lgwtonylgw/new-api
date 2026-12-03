@@ -164,6 +164,7 @@ func TestOaiResponsesToChatBufferedStreamHandlerReturnsJSONFromSSE(t *testing.T)
 	require.Nil(t, err)
 	require.NotNil(t, usage)
 	require.Equal(t, 3, usage.TotalTokens)
+	assert.Equal(t, "application/json", recorder.Result().Header.Get("Content-Type"))
 
 	got := recorder.Body.String()
 	require.NotContains(t, got, `data:`)

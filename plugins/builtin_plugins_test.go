@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
+var expectedResponsesKeys = []string{"alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
 
 func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing.T) {
 	generation := jsplugin.DefaultRegistry.Generation()
@@ -91,9 +91,9 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			actualKeys = append(actualKeys, entry.Name())
 		}
 	}
-	assert.Equal(t, expectedKeys, actualKeys)
+	assert.ElementsMatch(t, append(append([]string{}, expectedResponsesKeys...), "compatible-video"), actualKeys)
 
-	for _, key := range expectedKeys {
+	for _, key := range expectedResponsesKeys {
 		t.Run(key, func(t *testing.T) {
 			_, found := generation.Get(key)
 			require.True(t, found, "factory plugin was excluded from the active generation")
@@ -138,7 +138,7 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 
 func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 	bodyOverrides := map[string]map[string]any{}
-	for _, key := range expectedKeys {
+	for _, key := range expectedResponsesKeys {
 		t.Run(key, func(t *testing.T) {
 			source, sourceErr := Source(key)
 			require.NoError(t, sourceErr)
@@ -166,6 +166,124 @@ func TestBuiltInResponsesDecodersEchoChannelMappedAlias(t *testing.T) {
 			assert.Equal(t, alias, decoded["model"])
 		})
 	}
+}
+
+func TestCompatibleVideoPricingContract(t *testing.T) {
+	generation := jsplugin.DefaultRegistry.Generation()
+	plugin, found := generation.Get("compatible-video")
+	require.True(t, found)
+	assert.True(t, plugin.Meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI))
+	for _, model := range plugin.Meta.Models {
+		binding, claimed := generation.LookupEndpoint("POST", "/v1/videos", model)
+		require.True(t, claimed, model)
+		assert.Same(t, plugin, binding.Plugin)
+	}
+
+	const model = "minimax-h3-origin-standard"
+	ctx := map[string]any{"model": "video-alias", "upstreamModel": model, "baseUrl": "https://video.example/v1", "apiKey": "test-key"}
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"valid dimensions", map[string]any{"prompt": "waves", "duration": 5, "size": "1280x768"}, ""},
+		{"normalizes resolution aliases", map[string]any{"prompt": "waves", "seconds": 5, "resolution": "768P", "metadata": map[string]any{"resolution": "768"}, "parameters": map[string]any{"resolution": " 768P "}}, ""},
+		{"conflicting duration", map[string]any{"prompt": "waves", "seconds": 5, "duration": 15, "resolution": "768p"}, "unambiguous video duration"},
+		{"oversized duration", map[string]any{"prompt": "waves", "duration": 3601, "resolution": "768p"}, "between 1 and 3600"},
+		{"unsupported resolution", map[string]any{"prompt": "waves", "duration": 5, "resolution": "1080p"}, "unsupported resolution for this model"},
+		{"ambiguous dimensions", map[string]any{"prompt": "waves", "duration": 5, "resolution": "768p", "width": 1280, "height": 720}, "unambiguous video resolution"},
+		{"multiple videos", map[string]any{"prompt": "waves", "duration": 5, "resolution": "768p", "parameters": map[string]any{"n": 2}}, "only one video"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx["body"] = map[string]any{"kind": "json", "value": tc.body}
+			result, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				return
+			}
+			require.NoError(t, err)
+			var intent struct {
+				Model       string         `json:"model"`
+				RequestBody map[string]any `json:"requestBody"`
+			}
+			encoded, err := common.Marshal(result)
+			require.NoError(t, err)
+			require.NoError(t, common.Unmarshal(encoded, &intent))
+			assert.Equal(t, "video-alias", intent.Model)
+			assert.Equal(t, "768p", intent.RequestBody["resolution"])
+			for _, key := range []string{"metadata", "parameters"} {
+				if fields, ok := intent.RequestBody[key].(map[string]any); ok {
+					assert.Equal(t, "768p", fields["resolution"])
+				}
+			}
+			ctx["requestBody"] = intent.RequestBody
+			ctx["usagePurpose"] = "billing_ratios"
+			ratios, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+			require.NoError(t, err)
+			assert.Nil(t, ratios, "fixed per-request prices must not multiply by seconds")
+			ctx["usagePurpose"] = "facts"
+			facts, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+			require.NoError(t, err)
+			encoded, err = common.Marshal(facts)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"seconds":5,"resolution":"768p"}`, string(encoded))
+		})
+	}
+
+	ctx["requestBody"] = map[string]any{
+		"prompt": "waves", "seconds": 5, "size": "1280x768", "resolution": "768p", "aspect_ratio": "16:9",
+		"metadata": map[string]any{"audio": true},
+	}
+	for _, tc := range []struct {
+		path, wantPath, wantBody string
+	}{
+		{"/v1", "/v1/videos", `{"model":"minimax-h3-origin-standard","prompt":"waves","size":"1280x768","resolution":"768p","seconds":"5","aspect_ratio":"16:9","metadata":{"audio":true}}`},
+		{"/v1/video/generations", "/v1/video/generations", `{"model":"minimax-h3-origin-standard","prompt":"waves","size":"1280x768","duration":5,"seconds":"5","aspect_ratio":"16:9","metadata":{"audio":true,"resolution":"768p"}}`},
+		{"/v1/videos/generations", "/v1/videos/generations", `{"model":"minimax-h3-origin-standard","prompt":"waves","resolution":"768p","duration":5,"aspect_ratio":"16:9","metadata":{"audio":true}}`},
+	} {
+		t.Run("submit "+tc.path, func(t *testing.T) {
+			ctx["baseUrl"] = "https://video.example" + tc.path
+			outbound, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			encoded, err := common.Marshal(outbound)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"url":"https://video.example`+tc.wantPath+`","method":"POST","headers":{"Authorization":"Bearer test-key","Content-Type":"application/json"},"body":`+tc.wantBody+`}`, string(encoded))
+		})
+	}
+
+	submitted, err := plugin.Engine.Call(t.Context(), "parseSubmitResponse", ctx, map[string]any{
+		"body": map[string]any{"request_id": "job-1", "data": map[string]any{"status": "queued"}},
+	})
+	require.NoError(t, err)
+	encoded, err := common.Marshal(submitted)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"taskId":"job-1","taskData":{"request_id":"job-1","status":"queued"}}`, string(encoded))
+
+	ctx["baseUrl"] = "https://video.example/v1/video/generations"
+	ctx["taskId"] = "task/1"
+	query, err := plugin.Engine.Call(t.Context(), "buildQueryRequest", ctx)
+	require.NoError(t, err)
+	encoded, err = common.Marshal(query)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"url":"https://video.example/v1/video/generations/task%2F1","method":"GET","headers":{"Authorization":"Bearer test-key"}}`, string(encoded))
+
+	response := map[string]any{"status": "done", "video": map[string]any{"duration": 10, "url": "https://cdn.example/result.mp4"}}
+	result, err := plugin.Engine.Call(t.Context(), "parseTaskResult", ctx, response)
+	require.NoError(t, err)
+	facts, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", ctx, result, response)
+	require.NoError(t, err)
+	encoded, err = common.Marshal(facts)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"seconds":10}`, string(encoded))
+	ctx["data"] = response
+	ctx["artifactKey"] = "video"
+	ctx["upstreamTaskId"] = "task/1"
+	ctx["clientRequest"] = map[string]any{"method": "GET"}
+	download, err := plugin.Engine.Call(t.Context(), "buildContentRequest", ctx)
+	require.NoError(t, err)
+	encoded, err = common.Marshal(download)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"url":"https://cdn.example/result.mp4","method":"GET","credentialless":true}`, string(encoded))
 }
 
 func TestBuiltInPluginsAddressNewAPIUpstreamOnNativeRoutes(t *testing.T) {

@@ -145,7 +145,10 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 	}
 
-	service.IOCopyBytesGracefully(c, resp, responseBody)
+	jsonResponse := *resp
+	jsonResponse.Header = resp.Header.Clone()
+	jsonResponse.Header.Set("Content-Type", "application/json")
+	service.IOCopyBytesGracefully(c, &jsonResponse, responseBody)
 	return usage, nil
 }
 
