@@ -27,7 +27,14 @@ class Image:
 
     @property
     def owned(self) -> bool:
-        return bool(self.references) and all(owned_reference(ref) for ref in self.references)
+        local_digests = {
+            f"new-api-local-rollback@{self.image_id}",
+            f"new-api@{self.image_id}",
+        }
+        # The containerd image store adds digest aliases to locally tagged images.
+        return any(owned_reference(ref) for ref in self.references) and all(
+            owned_reference(ref) or ref in local_digests for ref in self.references
+        )
 
 
 def owned_reference(reference: str) -> bool:
@@ -185,9 +192,14 @@ def remove_image(
     # Use aliases first because Docker refuses an ID with multiple tags.
     # --no-prune prevents deletion of unrelated untagged parent images.
     for reference in image.references:
-        if inspect_image(image.image_id) is None:
+        remaining = inspect_image(image.image_id)
+        if remaining is None:
             return True
-        docker("image", "rm", "--no-prune", reference)
+        refreshed = image_from_record(remaining)
+        if set(refreshed.references) - set(image.references):
+            raise RuntimeError("Image gained another reference; stopped without forcing removal.")
+        if reference in refreshed.references:
+            docker("image", "rm", "--no-prune", reference)
     remaining = inspect_image(image.image_id)
     if remaining is not None:
         refreshed = image_from_record(remaining)
