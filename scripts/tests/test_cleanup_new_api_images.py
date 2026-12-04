@@ -204,6 +204,54 @@ class RetentionTests(unittest.TestCase):
                 ("image", "rm", "--no-prune", other_alias),
             ])
 
+    def test_finishes_removal_when_only_the_local_digest_alias_remains(self):
+        for lookup_works in (True, False):
+            with self.subTest(lookup_works=lookup_works), tempfile.TemporaryDirectory() as directory:
+                app_dir = Path(directory).resolve()
+                fixture = DockerFixture(app_dir)
+                old_id = record(4, 60)["Id"]
+                old_image = fixture.images[old_id]
+                tag = old_image["RepoTags"][0]
+                digest = f"new-api@{old_id}"
+                old_image["RepoDigests"] = [digest]
+
+                def with_residual_digest(command, **kwargs):
+                    args = tuple(command[1:])
+                    if args == ("image", "rm", "--no-prune", tag):
+                        fixture.calls.append(args)
+                        old_image["RepoTags"].remove(tag)
+                        return subprocess.CompletedProcess(command, 0, "Untagged\n", "")
+                    if args == ("image", "inspect", digest) and not lookup_works:
+                        return subprocess.CompletedProcess(command, 1, "", "No such image")
+                    return fixture(command, **kwargs)
+
+                with patch.object(cleanup.subprocess, "run", side_effect=with_residual_digest):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(cleanup.main(["--app-dir", str(app_dir), "--keep", "1", "--apply"]), 0)
+
+                self.assertNotIn(old_id, fixture.images)
+                self.assertEqual([call for call in fixture.calls if call[:2] == ("image", "rm")], [
+                    ("image", "rm", "--no-prune", tag),
+                    ("image", "rm", "--no-prune", digest if lookup_works else old_id),
+                ])
+
+    def test_new_reference_after_untagging_stops_removal(self):
+        tag = "new-api-local-rollback:20260101T000000Z-8"
+        initial = record(4, 60, [tag])
+        image_id = initial["Id"]
+        for reference in ("another-service:keep", "new-api:production"):
+            with self.subTest(reference=reference):
+                refreshed = {**initial, "RepoTags": [reference]}
+                with (
+                    patch.object(cleanup, "protected_images", return_value=(record(1, 0)["Id"], {})),
+                    patch.object(cleanup, "inspect_image", side_effect=[initial, initial, refreshed]),
+                    patch.object(cleanup, "docker", return_value="") as docker,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "gained another reference"):
+                        cleanup.remove_image(cleanup.image_from_record(initial), Path("."), 7, NOW)
+                removals = [call.args for call in docker.call_args_list if call.args[:2] == ("image", "rm")]
+                self.assertEqual(removals, [("image", "rm", "--no-prune", tag)])
+
 
 if __name__ == "__main__":
     unittest.main()

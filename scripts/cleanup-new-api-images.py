@@ -26,12 +26,16 @@ class Image:
     retained_at: datetime | None
 
     @property
-    def owned(self) -> bool:
-        local_digests = {
+    def local_digest_aliases(self) -> set[str]:
+        # The containerd image store adds digest aliases to locally tagged images.
+        return {
             f"new-api-local-rollback@{self.image_id}",
             f"new-api@{self.image_id}",
         }
-        # The containerd image store adds digest aliases to locally tagged images.
+
+    @property
+    def owned(self) -> bool:
+        local_digests = self.local_digest_aliases
         return any(owned_reference(ref) for ref in self.references) and all(
             owned_reference(ref) or ref in local_digests for ref in self.references
         )
@@ -178,9 +182,13 @@ def remove_image(
     if record is None:
         return False
     image = image_from_record(record)
+    local_digests = planned.local_digest_aliases
+    allowed_references = set(planned.references) | local_digests
     if (
-        image.image_id in protected
+        image.image_id != planned.image_id
+        or image.image_id in protected
         or not image.owned
+        or set(image.references) - allowed_references
         or image.retained_at is None
         or image.retained_at >= now - timedelta(days=min_age_days)
     ):
@@ -196,15 +204,23 @@ def remove_image(
         if remaining is None:
             return True
         refreshed = image_from_record(remaining)
-        if not refreshed.owned:
+        if set(refreshed.references) - allowed_references:
             raise RuntimeError("Image gained another reference; stopped without forcing removal.")
-        if reference in refreshed.references:
-            docker("image", "rm", "--no-prune", reference)
+        if reference not in refreshed.references:
+            continue
+        if reference in local_digests:
+            # RepoDigests can report aliases that cannot be looked up by name.
+            alias = inspect_image(reference)
+            if alias is None:
+                continue
+            if alias["Id"] != image.image_id:
+                raise RuntimeError("Image digest points to another image; stopped without forcing removal.")
+        docker("image", "rm", "--no-prune", reference)
     remaining = inspect_image(image.image_id)
     if remaining is not None:
         refreshed = image_from_record(remaining)
-        if refreshed.references:
-            raise RuntimeError("Image gained another reference; stopped without forcing removal.")
+        if set(refreshed.references) - local_digests:
+            raise RuntimeError("Image still has other references; stopped without forcing removal.")
         docker("image", "rm", "--no-prune", image.image_id)
     return True
 

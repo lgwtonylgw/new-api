@@ -11,4 +11,3 @@ fi
 IMAGE=${BASH_REMATCH[1]}
 APP_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 exec bash "$APP_DIR/deploy-image.sh" deploy "$IMAGE"
-
