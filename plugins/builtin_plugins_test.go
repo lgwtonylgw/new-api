@@ -267,23 +267,44 @@ func TestCompatibleVideoPricingContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"url":"https://video.example/v1/video/generations/task%2F1","method":"GET","headers":{"Authorization":"Bearer test-key"}}`, string(encoded))
 
-	response := map[string]any{"status": "done", "video": map[string]any{"duration": 10, "url": "https://cdn.example/result.mp4"}}
-	result, err := plugin.Engine.Call(t.Context(), "parseTaskResult", ctx, response)
-	require.NoError(t, err)
-	facts, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", ctx, result, response)
-	require.NoError(t, err)
-	encoded, err = common.Marshal(facts)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"seconds":10}`, string(encoded))
-	ctx["data"] = response
 	ctx["artifactKey"] = "video"
 	ctx["upstreamTaskId"] = "task/1"
 	ctx["clientRequest"] = map[string]any{"method": "GET"}
-	download, err := plugin.Engine.Call(t.Context(), "buildContentRequest", ctx)
-	require.NoError(t, err)
-	encoded, err = common.Marshal(download)
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"url":"https://cdn.example/result.mp4","method":"GET","credentialless":true}`, string(encoded))
+	nativeResult := map[string]any{"status": "completed", "video": map[string]any{
+		"duration": 10, "resolution": "768p", "url": "https://cdn.example/result.mp4",
+	}}
+	providerEnvelope := map[string]any{"data": nativeResult}
+	wrap := func(data map[string]any) map[string]any {
+		return map[string]any{"code": "success", "data": map[string]any{
+			"status": "SUCCESS", "data": data,
+		}}
+	}
+	for _, response := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"native", nativeResult},
+		{"New API", wrap(nativeResult)},
+		{"chained New API", wrap(wrap(nativeResult))},
+		{"provider envelope in New API", wrap(providerEnvelope)},
+		{"provider envelope in chained New API", wrap(wrap(providerEnvelope))},
+	} {
+		t.Run(response.name, func(t *testing.T) {
+			result, err := plugin.Engine.Call(t.Context(), "parseTaskResult", ctx, response.body)
+			require.NoError(t, err)
+			facts, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete", ctx, result, response.body)
+			require.NoError(t, err)
+			encoded, err := common.Marshal(facts)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"seconds":10,"resolution":"768p"}`, string(encoded))
+			ctx["data"] = response.body
+			download, err := plugin.Engine.Call(t.Context(), "buildContentRequest", ctx)
+			require.NoError(t, err)
+			encoded, err = common.Marshal(download)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"url":"https://cdn.example/result.mp4","method":"GET","credentialless":true}`, string(encoded))
+		})
+	}
 }
 
 func TestBuiltInPluginsAddressNewAPIUpstreamOnNativeRoutes(t *testing.T) {

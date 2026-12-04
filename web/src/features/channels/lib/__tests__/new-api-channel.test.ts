@@ -54,7 +54,7 @@ function newAPIForm(baseUrl: string) {
 }
 
 describe('New API channel', () => {
-  test('preserves a configured credit price and clears it when the field is blank', () => {
+  test('preserves credit pricing settings and clears them when the price is blank', () => {
     const channel = channelSchema.parse({
       id: 1,
       name: 'Credit channel',
@@ -65,13 +65,17 @@ describe('New API channel', () => {
       test_time: 0,
       response_time: 0,
       balance_updated_time: 0,
-      settings: '{"upstream_credit_price_usd":0.06,"allow_service_tier":true}',
+      settings:
+        '{"upstream_credit_price_usd":0.06,"upstream_credit_reserve":15,"allow_service_tier":true}',
     })
     const values = transformChannelToFormDefaults(channel)
     expect(values.upstream_credit_price_usd).toBe('0.06')
-    expect(
-      transformFormDataToUpdatePayload(values, channel.id).settings
-    ).toEqual(expect.stringContaining('"upstream_credit_price_usd":0.06'))
+    expect(values.upstream_credit_reserve).toBe('15')
+    const saved = transformFormDataToUpdatePayload(values, channel.id)
+    expect(JSON.parse(saved.settings ?? '{}')).toMatchObject({
+      upstream_credit_price_usd: 0.06,
+      upstream_credit_reserve: 15,
+    })
     const cleared = transformFormDataToUpdatePayload(
       { ...values, upstream_credit_price_usd: '' },
       channel.id
@@ -81,6 +85,9 @@ describe('New API channel', () => {
     })
     expect(JSON.parse(cleared.settings ?? '{}')).not.toHaveProperty(
       'upstream_credit_price_usd'
+    )
+    expect(JSON.parse(cleared.settings ?? '{}')).not.toHaveProperty(
+      'upstream_credit_reserve'
     )
   })
 

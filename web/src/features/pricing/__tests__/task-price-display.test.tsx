@@ -387,13 +387,13 @@ it('shows the selected group credit range on cards and the visible range with al
   const view = render(
     <ModelCard model={creditModel} selectedGroup='default' onClick={onClick} />
   )
-  expect(screen.getByText(/0\.06\s*–\s*0\.09 USD \/ credit/)).toBeVisible()
+  expect(screen.getByText('$0.06–$0.09 / credit')).toBeVisible()
   expect(screen.getByText('Some requests use model pricing')).toBeVisible()
 
   view.rerender(
     <ModelCard model={creditModel} selectedGroup='all' onClick={onClick} />
   )
-  expect(screen.getByText(/0\.06\s*–\s*0\.12 USD \/ credit/)).toBeVisible()
+  expect(screen.getByText('$0.06–$0.12 / credit')).toBeVisible()
 })
 
 it('shows the configured USD unit price in the table without applying group or recharge rates', () => {
@@ -407,7 +407,7 @@ it('shows the configured USD unit price in the table without applying group or r
       }}
     />
   )
-  expect(screen.getByText('0.12 USD / credit')).toBeVisible()
+  expect(screen.getByText('$0.12 / credit')).toBeVisible()
   expect(
     screen.queryByText('Some requests use model pricing')
   ).not.toBeInTheDocument()
@@ -448,8 +448,8 @@ it('lists credit quotes by group in model details and explains the model price f
   expect(
     screen.getByRole('heading', { name: 'Credit prices by group' })
   ).toBeVisible()
-  expect(screen.getByText(/0\.06\s*–\s*0\.09 USD \/ credit/)).toBeVisible()
-  expect(screen.getByText('0.12 USD / credit')).toBeVisible()
+  expect(screen.getByText('$0.06–$0.09 / credit')).toBeVisible()
+  expect(screen.getByText('$0.12 / credit')).toBeVisible()
   expect(
     screen.getByText('Requests without reported credits use model pricing.')
   ).toBeVisible()

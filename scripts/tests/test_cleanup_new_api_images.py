@@ -156,6 +156,20 @@ class RetentionTests(unittest.TestCase):
                     cleanup.protected_images(app_dir)
             self.assertFalse(any(call[:2] == ("image", "rm") for call in fixture.calls))
 
+    def test_cleanup_protects_last_healthy_release_after_failed_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app_dir = Path(directory).resolve()
+            fixture = DockerFixture(app_dir)
+            healthy = record(4, 60)
+            (app_dir / ".release" / "current-image").write_text(
+                healthy["RepoDigests"][0], encoding="utf-8"
+            )
+            with patch.object(cleanup.subprocess, "run", side_effect=fixture):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cleanup.main(["--app-dir", str(app_dir), "--keep", "1", "--apply"]), 0)
+            self.assertIn(healthy["Id"], fixture.images)
+            self.assertFalse(any(call[:2] == ("image", "rm") for call in fixture.calls))
+
     def test_preview_performs_no_delete_and_apply_uses_only_scoped_unforced_removal(self):
         for apply in [False, True]:
             with self.subTest(apply=apply), tempfile.TemporaryDirectory() as directory:

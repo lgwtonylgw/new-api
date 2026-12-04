@@ -721,11 +721,11 @@ func TestResponsesWebSocketDialsNativeResponsesChannelTypes(t *testing.T) {
 
 func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
 	const httpTerminal = `{"type":"response.completed","response":{"id":"http","status":"completed","usage":{"input_tokens":1000,"output_tokens":10,"total_tokens":1010,"credit":0.5}}}`
-	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.05))`, func(ws *websocket.Conn, _ *http.Request) {
+	fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.001))`, func(ws *websocket.Conn, _ *http.Request) {
 		for _, terminal := range []string{
 			`{"type":"response.completed","response":{"id":"ws_1","status":"completed","usage":{"credit":2}}}`,
-			`{"type":"response.completed","response":{"id":"ws_2","status":"completed","usage":{"credit":250}}}`,
-			`{"type":"response.completed","response":{"id":"ws_3","status":"completed","usage":{"input_tokens":1000}}}`,
+			`{"type":"response.completed","response":{"id":"ws_2","status":"completed","usage":{"input_tokens":1000}}}`,
+			`{"type":"response.completed","response":{"id":"ws_3","status":"completed","usage":{"credit":250}}}`,
 		} {
 			if _, _, err := ws.ReadMessage(); !assert.NoError(t, err) {
 				return
@@ -736,7 +736,10 @@ func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
 		}
 		_, _, _ = ws.ReadMessage()
 	}, httpTerminal)
-	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{UpstreamCreditPriceUSD: common.GetPointer(0.001)})
+	fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{
+		UpstreamCreditPriceUSD: common.GetPointer(0.001),
+		UpstreamCreditReserve:  common.GetPointer(2.5),
+	})
 	require.NoError(t, model.DB.Model(fixture.channel).Update("settings", fixture.channel.OtherSettings).Error)
 
 	request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true}`))
@@ -757,7 +760,7 @@ func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
 		require.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	}
 	fixture.closeAndWait(t)
-	assertResponsesWSAccounting(t, fixture, []int{250, 1000, 500, 500})
+	assertResponsesWSAccounting(t, fixture, []int{250, 1000, 500, 1250})
 
 	var logs []model.Log
 	require.NoError(t, model.LOG_DB.Where("type = ?", model.LogTypeConsume).Order("id").Find(&logs).Error)
@@ -767,8 +770,8 @@ func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
 	}{
 		{credits: 0.5},
 		{credits: 2},
-		{credits: 250, uncollected: 124500},
-		{fallback: true, uncollected: 24500},
+		{fallback: true},
+		{credits: 250, uncollected: 123750},
 	} {
 		var other struct {
 			Credits  *float64 `json:"upstream_credits"`
@@ -786,6 +789,71 @@ func TestResponsesWebSocketAndHTTPCreditAccounting(t *testing.T) {
 		}
 		assert.Equal(t, want.fallback, other.Fallback)
 		assert.Equal(t, want.uncollected, other.Admin.Uncollected)
+	}
+}
+
+func TestResponsesCreditReserveBeforeUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		expression      string
+		reservedCredits float64
+		upstreamEvent   string
+		wantStatus      int
+		wantQuota       []int
+	}{
+		{
+			name:            "credit reserve fits even if model price exceeds key quota",
+			expression:      `tier("request", fixed(0.05))`,
+			reservedCredits: 1,
+			upstreamEvent:   `{"type":"response.completed","response":{"id":"credit","status":"completed","usage":{"credit":0.5}}}`,
+			wantStatus:      http.StatusOK,
+			wantQuota:       []int{250},
+		},
+		{
+			name:            "missing credits settle at model price",
+			expression:      `tier("request", fixed(0.004))`,
+			reservedCredits: 1,
+			upstreamEvent:   `{"type":"response.completed","response":{"id":"fallback","status":"completed","usage":{"input_tokens":1000}}}`,
+			wantStatus:      http.StatusOK,
+			wantQuota:       []int{2000},
+		},
+		{
+			name:            "credit reserve exceeds key quota",
+			expression:      `tier("request", fixed(0.001))`,
+			reservedCredits: 10,
+			wantStatus:      http.StatusForbidden,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, tc.expression, nil, tc.upstreamEvent)
+			if tc.wantStatus == http.StatusForbidden {
+				fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+					t.Error("the upstream must not receive a request that cannot be reserved")
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			}
+			fixture.channel.SetOtherSettings(dto.ChannelOtherSettings{
+				UpstreamCreditPriceUSD: common.GetPointer(0.001),
+				UpstreamCreditReserve:  common.GetPointer(tc.reservedCredits),
+			})
+			require.NoError(t, model.DB.Model(fixture.channel).Update("settings", fixture.channel.OtherSettings).Error)
+
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hi","stream":true}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := (&http.Client{Timeout: 3 * time.Second}).Do(request)
+			require.NoError(t, err)
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantStatus, response.StatusCode, "%s", body)
+			if tc.upstreamEvent != "" {
+				assert.Contains(t, string(body), tc.upstreamEvent)
+			}
+			<-fixture.httpDone
+			assertResponsesWSAccounting(t, fixture, tc.wantQuota)
+		})
 	}
 }
 

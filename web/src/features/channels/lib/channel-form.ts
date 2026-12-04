@@ -291,6 +291,15 @@ export const channelFormSchema = z
         'Enter a positive credit price'
       )
       .optional(),
+    upstream_credit_reserve: z
+      .string()
+      .trim()
+      .refine(
+        (value) =>
+          !value || (Number.isFinite(Number(value)) && Number(value) > 0),
+        'Enter a positive credit reserve'
+      )
+      .optional(),
     allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
     disable_store: z.boolean().optional(), // OpenAI only
     allow_safety_identifier: z.boolean().optional(), // OpenAI only
@@ -486,6 +495,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   azure_responses_version: '',
   // Field passthrough controls
   upstream_credit_price_usd: '',
+  upstream_credit_reserve: '',
   allow_service_tier: false,
   disable_store: false,
   allow_safety_identifier: false,
@@ -563,6 +573,7 @@ export function transformChannelToFormDefaults(
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
   let upstreamCreditPrice = ''
+  let upstreamCreditReserve = ''
   let allowServiceTier = false
   let disableStore = false
   let allowSafetyIdentifier = false
@@ -589,6 +600,9 @@ export function transformChannelToFormDefaults(
       awsKeyType = parsed.aws_key_type || 'ak_sk'
       if (typeof parsed.upstream_credit_price_usd === 'number') {
         upstreamCreditPrice = String(parsed.upstream_credit_price_usd)
+      }
+      if (typeof parsed.upstream_credit_reserve === 'number') {
+        upstreamCreditReserve = String(parsed.upstream_credit_reserve)
       }
       allowServiceTier = parsed.allow_service_tier === true
       disableStore = parsed.disable_store === true
@@ -653,6 +667,7 @@ export function transformChannelToFormDefaults(
     azure_responses_version: azureResponsesVersion,
     aws_key_type: awsKeyType,
     upstream_credit_price_usd: upstreamCreditPrice,
+    upstream_credit_reserve: upstreamCreditReserve,
     allow_service_tier: allowServiceTier,
     disable_store: disableStore,
     allow_include_obfuscation: allowIncludeObfuscation,
@@ -732,10 +747,16 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   }
 
   const upstreamCreditPrice = formData.upstream_credit_price_usd?.trim()
+  const upstreamCreditReserve = formData.upstream_credit_reserve?.trim()
   if (upstreamCreditPrice) {
     settingsObj.upstream_credit_price_usd = Number(upstreamCreditPrice)
   } else {
     delete settingsObj.upstream_credit_price_usd
+  }
+  if (upstreamCreditPrice && upstreamCreditReserve) {
+    settingsObj.upstream_credit_reserve = Number(upstreamCreditReserve)
+  } else {
+    delete settingsObj.upstream_credit_reserve
   }
 
   // Add vertex_key_type for Vertex AI channels (type 41)

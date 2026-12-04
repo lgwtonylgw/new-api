@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -548,20 +549,23 @@ func ApplyVideoTaskResponse(ctx context.Context, adaptor TaskPollingAdaptor, tas
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassTransient, resp.StatusCode, "")
 	}
 
-	taskResult := &relaycommon.TaskInfo{}
-	// try parse as New API response format
-	var responseItems taskdto.TaskResponse[model.Task]
-	if err := common.Unmarshal(responseBody, &responseItems); err == nil && responseItems.IsSuccess() {
-		logger.LogDebug(ctx, "updateVideoSingleTask parsed as new api response format: %+v", responseItems)
-		t := responseItems.Data
-		taskResult.TaskID = t.TaskID
-		taskResult.Status = string(t.Status)
-		taskResult.Url = t.GetResultURL()
-		taskResult.Progress = t.Progress
-		taskResult.Reason = t.FailReason
-		task.Data = t.Data
-	} else if taskResult, err = adaptor.ParseTaskResult(task, resp, responseBody); err != nil {
-		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassHookError, resp.StatusCode, err.Error())
+	// Prefer the adaptor so it can extract completion facts from the full response.
+	// Legacy adaptors can still use the shared New API envelope when needed.
+	taskResult, parseErr := adaptor.ParseTaskResult(task, resp, responseBody)
+	var envelope taskdto.TaskResponse[model.Task]
+	if err := common.Unmarshal(responseBody, &envelope); err == nil && envelope.IsSuccess() && knownPollStatus(envelope.Data.Status) {
+		t := envelope.Data
+		if parseErr != nil || taskResult == nil || model.TaskStatus(taskResult.Status) != t.Status {
+			taskResult = &relaycommon.TaskInfo{Status: string(t.Status)}
+		}
+		taskResult.TaskID = cmp.Or(taskResult.TaskID, t.TaskID)
+		taskResult.Url = cmp.Or(taskResult.Url, t.GetResultURL())
+		taskResult.Progress = cmp.Or(taskResult.Progress, t.Progress)
+		taskResult.Reason = cmp.Or(taskResult.Reason, t.FailReason)
+	} else if parseErr != nil {
+		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassHookError, resp.StatusCode, parseErr.Error())
+	} else if taskResult == nil {
+		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassUnrecognized, resp.StatusCode, unrecognizedPollDetail("", responseBody))
 	}
 
 	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)

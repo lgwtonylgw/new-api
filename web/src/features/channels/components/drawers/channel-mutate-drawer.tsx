@@ -337,6 +337,7 @@ const SENSITIVE_FORM_FIELDS = [
   'system_prompt_override',
   'allow_service_tier',
   'upstream_credit_price_usd',
+  'upstream_credit_reserve',
   'disable_store',
   'allow_safety_identifier',
   'allow_include_obfuscation',
@@ -4766,33 +4767,63 @@ export function ChannelMutateDrawer({
                 {systemPromptOverrideFields}
                 {(FIELD_PASSTHROUGH_TYPES.has(currentType) ||
                   currentType === CHANNEL_TYPE_ADVANCED_CUSTOM) && (
-                  <FormField
-                    control={form.control}
-                    name='upstream_credit_price_usd'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {t('Upstream credit price (USD)')}
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            value={field.value ?? ''}
-                            disabled={sensitiveLocked}
-                            type='number'
-                            min='0'
-                            step='any'
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t(
-                            'Set a final price per credit for text requests on this channel. Leave blank to use model pricing. Requests without reported credits use model pricing.'
-                          )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  <>
+                    <FormField
+                      control={form.control}
+                      name='upstream_credit_price_usd'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            {t('Upstream credit price ($)')}
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              value={field.value ?? ''}
+                              disabled={sensitiveLocked}
+                              type='number'
+                              min='0'
+                              step='any'
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Set a final price per credit for text requests on this channel. Leave blank to use model pricing. Requests without reported credits use model pricing.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name='upstream_credit_reserve'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>
+                            {t('Credits to reserve per request')}
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              value={field.value ?? ''}
+                              disabled={sensitiveLocked}
+                              type='number'
+                              min='0'
+                              step='any'
+                              placeholder='1'
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Use the upstream maximum credits per request. Unused quota is refunded.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
                 )}
               </fieldset>
             </div>

@@ -200,12 +200,16 @@ func telegramOAuthCallback(state, code string, identity service.AuthIdentity) *h
 	path := "/api/oauth/telegram?" + url.Values{"state": {state}, "code": {code}}.Encode()
 	return securityEnrollmentRequest("GET", path, "", "", identity, func(c *gin.Context) {
 		c.Params = gin.Params{{Key: "provider", Value: "telegram"}}
+		c.Request.RemoteAddr = oauthTestClientAddress()
 		HandleOAuth(c)
 	})
 }
 
 func TestTelegramOAuthLoginAndRegistration(t *testing.T) {
 	fixture := setupTelegramOAuthTest(t)
+	previousPasswordLogin := common.PasswordLoginEnabled
+	common.PasswordLoginEnabled = true
+	t.Cleanup(func() { common.PasswordLoginEnabled = previousPasswordLogin })
 	const telegramID = "1234567890123456"
 	require.NoError(t, model.DB.Model(fixture.user).Update("telegram_id", telegramID).Error)
 	require.NoError(t, model.InitializeExternalIdentityClaims())
@@ -232,12 +236,15 @@ func TestTelegramOAuthLoginAndRegistration(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, replay.Code)
 	state, code = fixture.authorization(t, "login", service.AuthIdentity{}, "", telegramIdentityClaims(999))
 	response = telegramOAuthCallback(state, code, service.AuthIdentity{})
+	require.Contains(t, response.Body.String(), `"require_registration":true`)
+	response = completeOAuthRegistrationForTest(t, response)
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
 	require.True(t, body.Success, response.Body.String())
 	require.NoError(t, common.Unmarshal(body.Data, &login))
 	assert.NotEqual(t, fixture.user.Id, login.User.ID)
 	registered, err := model.GetUserByTelegramID("999")
 	require.NoError(t, err)
+	assert.Equal(t, registered.Id, login.User.ID)
 	assert.Equal(t, "telegram-user", registered.Username)
 	assert.Equal(t, "Telegram User", registered.DisplayName)
 	assert.Equal(t, common.RoleCommonUser, registered.Role)

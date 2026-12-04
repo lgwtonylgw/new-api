@@ -47,6 +47,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'system_prompt_override',
   'allow_service_tier',
   'upstream_credit_price_usd',
+  'upstream_credit_reserve',
   'disable_store',
   'allow_safety_identifier',
   'allow_include_obfuscation',

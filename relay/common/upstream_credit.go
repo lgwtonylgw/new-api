@@ -31,7 +31,7 @@ func (info *RelayInfo) UpstreamCreditPriceUSD() *float64 {
 		return nil
 	}
 	price := info.ChannelOtherSettings.UpstreamCreditPriceUSD
-	if price == nil || *price <= 0 || math.IsNaN(*price) || math.IsInf(*price, 0) {
+	if price == nil || info.ChannelOtherSettings.ValidateUpstreamCreditPrice() != nil {
 		return nil
 	}
 	return price

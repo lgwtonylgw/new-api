@@ -108,9 +108,8 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 	return nil
 }
 
-// settleTextOrAudioBilling atomically covers the balance for channels that
-// report credits after execution. If a top-up fails, only the existing
-// reservation can be collected, and the caller can log the unpaid difference.
+// settleTextOrAudioBilling reserves any credit shortfall against the key before
+// settling it. Wallet arrears are allowed for delivered work within the key limit.
 func settleTextOrAudioBilling(c *gin.Context, info *relaycommon.RelayInfo, quota int) (charged int, err error) {
 	if info.UpstreamCreditPriceUSD() == nil {
 		return quota, SettleBilling(c, info, quota)
@@ -123,7 +122,11 @@ func settleTextOrAudioBilling(c *gin.Context, info *relaycommon.RelayInfo, quota
 	}
 	reserved := info.Billing.GetPreConsumedQuota()
 	if quota > reserved {
-		if err := info.Billing.ReserveBeforeSubmit(quota); err != nil {
+		reserve := info.Billing.ReserveBeforeSubmit
+		if info.BillingSource == BillingSourceWallet {
+			reserve = info.Billing.Reserve
+		}
+		if err := reserve(quota); err != nil {
 			logger.LogWarn(c, common.LogText("upstream credit billing could not collect %d quota: %s", quota-reserved, err.Error()))
 			return reserved, SettleBilling(c, info, reserved)
 		}

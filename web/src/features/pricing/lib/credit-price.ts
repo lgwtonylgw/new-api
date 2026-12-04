@@ -38,8 +38,8 @@ export function formatCreditRange(range: CreditPrice, locale?: string) {
     maximumSignificantDigits: 17,
     notation: low < 0.000001 || high >= 1e12 ? 'scientific' : 'standard',
   })
-  const minimum = format.format(low)
-  return low === high ? minimum : `${minimum}–${format.format(high)}`
+  const minimum = `$${format.format(low)}`
+  return low === high ? minimum : `${minimum}–$${format.format(high)}`
 }
 
 export function summarizeCreditPrices(

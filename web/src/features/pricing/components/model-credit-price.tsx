@@ -42,7 +42,7 @@ export function ModelCreditPrice(props: {
     <span className='block min-w-0 space-y-0.5 text-xs'>
       <span className='text-muted-foreground block'>{t('Credit price')}</span>
       <span className='block font-mono text-sm break-words tabular-nums'>
-        {t('{{price}} USD / credit', {
+        {t('{{price}} / credit', {
           price: formatCreditRange(price, locale),
         })}
       </span>
@@ -79,7 +79,7 @@ export function ModelCreditPricesByGroup(props: { model: PricingModel }) {
             </dt>
             <dd className='min-w-0 text-end'>
               <div className='font-mono text-sm break-words tabular-nums'>
-                {t('{{price}} USD / credit', {
+                {t('{{price}} / credit', {
                   price: formatCreditRange(price, locale),
                 })}
               </div>

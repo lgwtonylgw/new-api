@@ -819,6 +819,36 @@ type scriptedBatchPollingAdaptor struct {
 	results map[string]*BatchTaskResult
 }
 
+func TestVideoPollSettlesWrappedCompletionUsingAdaptorFacts(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, channelID = 511, 511, 511
+	seedUser(t, userID, 20_000)
+	seedToken(t, tokenID, userID, "sk-video-usage", 20_000)
+	seedTaskPollingChannel(t, channelID, false)
+	task := makeTask(userID, channelID, 5_000, tokenID, BillingSourceWallet, 0)
+	task.TaskID = "task_wrapped_video"
+	task.PrivateData.UpstreamTaskID = "upstream_wrapped_video"
+	expr := `tier("video", u("seconds"))`
+	task.PrivateData.BillingContext.TieredSnapshot = &billingexpr.BillingSnapshot{
+		ExprString: expr, ExprHash: billingexpr.ExprHashString(expr),
+		GroupRatio: 1, QuotaPerUnit: 1_000, ExprVersion: 1, TaskUsageBilling: true,
+		UsageFacts: map[string]any{"seconds": float64(5)},
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	adaptor := &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{
+		Status: model.TaskStatusSuccess, UsageFacts: map[string]any{"seconds": float64(10)},
+	}}
+	body := []byte(`{"code":"success","data":{"task_id":"upstream_wrapped_video","status":"SUCCESS","data":{"video":{"duration":10}}}}`)
+	require.NoError(t, ApplyVideoTaskResponse(t.Context(), adaptor, task, &http.Response{StatusCode: http.StatusOK}, body))
+	assert.Equal(t, 15_000, getUserQuota(t, userID))
+	assert.Equal(t, 15_000, getTokenRemainQuota(t, tokenID))
+	var persisted model.Task
+	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+	assert.Equal(t, 10_000, persisted.Quota)
+	assert.EqualValues(t, model.TaskStatusSuccess, persisted.Status)
+}
+
 func (a *scriptedBatchPollingAdaptor) FetchMode() string { return "batch" }
 func (a *scriptedBatchPollingAdaptor) FetchBatchTasks(string, string, []*model.Task, string) (*http.Response, error) {
 	return a.FetchTask("", "", nil, "")

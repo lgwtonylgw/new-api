@@ -95,9 +95,7 @@ function FilterChip(props: {
   onClick: () => void
 }) {
   const { option } = props
-  const details = [option.creditPrice, option.suffix ?? option.count].filter(
-    (detail) => detail != null
-  )
+  const detail = option.creditPrice ?? option.suffix ?? option.count
   return (
     <Button
       type='button'
@@ -106,7 +104,7 @@ function FilterChip(props: {
       onClick={props.onClick}
       aria-pressed={props.active}
       aria-label={
-        option.creditPrice ? [option.label, ...details].join(' ') : undefined
+        option.creditPrice ? `${option.label} ${option.creditPrice}` : undefined
       }
       className={cn(
         'h-auto max-w-full gap-1.5 px-2 py-1 text-xs',
@@ -116,9 +114,8 @@ function FilterChip(props: {
     >
       {option.icon && <span className='shrink-0'>{option.icon}</span>}
       <span className='max-w-full truncate'>{option.label}</span>
-      {details.map((detail) => (
+      {detail != null && (
         <span
-          key={detail}
           className={cn(
             'max-w-full shrink-0 rounded-md px-1.5 py-0.5 text-[12px] wrap-anywhere whitespace-normal',
             props.active
@@ -128,7 +125,7 @@ function FilterChip(props: {
         >
           {detail}
         </span>
-      ))}
+      )}
     </Button>
   )
 }
@@ -242,16 +239,18 @@ export const PricingSidebar = memo(function PricingSidebar(
       label: t('All Groups'),
     },
     ...props.groups.map((group) => {
-      const ratio = formatGroupRatio(props.groupRatios?.[group])
       const price = counts.groupCreditPrices.get(group)
       if (!hasCreditPrice(price)) {
-        return { value: group, label: group, suffix: ratio }
+        return {
+          value: group,
+          label: group,
+          suffix: formatGroupRatio(props.groupRatios?.[group]),
+        }
       }
 
-      const creditPrice = t('{{price}} USD / credit', {
+      const creditPrice = t('{{price}} / credit', {
         price: formatCreditRange(price, locale),
       })
-      const suffix = price.has_model_pricing ? ratio : undefined
       const billingNote = price.has_model_pricing
         ? t('Some requests use model pricing')
         : t('Requests without reported credits use model pricing.')
@@ -259,7 +258,6 @@ export const PricingSidebar = memo(function PricingSidebar(
         value: group,
         label: group,
         creditPrice,
-        suffix,
         title: `${group}\n${billingNote}`,
       }
     }),

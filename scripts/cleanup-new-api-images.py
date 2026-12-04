@@ -120,15 +120,20 @@ def protected_images(app_dir: Path) -> tuple[str, dict[str, str]]:
             "inspect", "--format", "{{.Image}}", *container_ids
         ).split():
             protected[image_id] = "referenced by a running or stopped container"
-    previous_file = app_dir / ".release" / "previous-image"
-    if previous_file.exists():
-        reference = previous_file.read_text(encoding="utf-8").strip()
-        if not BACKUP_TAG.fullmatch(reference):
-            raise RuntimeError("Invalid saved rollback reference; cleanup stopped.")
-        previous = inspect_image(reference)
-        if previous is None:
-            raise RuntimeError("Saved rollback image is missing; cleanup stopped.")
-        protected[previous["Id"]] = "saved rollback target"
+    for filename, patterns, reason in (
+        ("previous-image", (BACKUP_TAG,), "saved rollback"),
+        ("current-image", (BACKUP_TAG, DIGEST), "last healthy release"),
+    ):
+        state_file = app_dir / ".release" / filename
+        if not state_file.exists():
+            continue
+        reference = state_file.read_text(encoding="utf-8").strip()
+        if not any(pattern.fullmatch(reference) for pattern in patterns):
+            raise RuntimeError(f"Invalid {reason} reference; cleanup stopped.")
+        release = inspect_image(reference)
+        if release is None:
+            raise RuntimeError(f"{reason.capitalize()} image is missing; cleanup stopped.")
+        protected.setdefault(release["Id"], reason)
     return current, protected
 
 

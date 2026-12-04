@@ -105,6 +105,7 @@ const (
 
 type ChannelOtherSettings struct {
 	UpstreamCreditPriceUSD                *float64              `json:"upstream_credit_price_usd,omitempty"`
+	UpstreamCreditReserve                 *float64              `json:"upstream_credit_reserve,omitempty"`
 	AzureResponsesVersion                 string                `json:"azure_responses_version,omitempty"`
 	VertexKeyType                         VertexKeyType         `json:"vertex_key_type,omitempty"` // "json" or "api_key"
 	VertexProjectID                       string                `json:"vertex_project_id,omitempty"`
@@ -141,7 +142,18 @@ func (s ChannelOtherSettings) ValidateUpstreamCreditPrice() error {
 		(*price <= 0 || math.IsNaN(*price) || math.IsInf(*price, 0)) {
 		return fmt.Errorf("upstream credit price must be a positive finite number")
 	}
+	if reserve := s.UpstreamCreditReserve; reserve != nil &&
+		(*reserve <= 0 || math.IsNaN(*reserve) || math.IsInf(*reserve, 0)) {
+		return fmt.Errorf("upstream credit reserve must be a positive finite number")
+	}
 	return nil
+}
+
+func (s ChannelOtherSettings) ReservedUpstreamCredits() float64 {
+	if s.UpstreamCreditReserve != nil {
+		return *s.UpstreamCreditReserve
+	}
+	return 1
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

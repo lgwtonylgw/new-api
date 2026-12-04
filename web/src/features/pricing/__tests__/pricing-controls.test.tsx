@@ -61,7 +61,7 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
-  it('shows each group’s credit prices and keeps multipliers for model-priced routes', () => {
+  it('shows only the credit price for groups that offer credit pricing', () => {
     const props = toolbarProps()
     const model: PricingModel = {
       id: 1,
@@ -100,17 +100,17 @@ describe('pricing controls', () => {
 
     expect(screen.getByRole('button', { name: /^default\s*x1$/ })).toBeVisible()
     expect(
-      screen.getByRole('button', { name: /^kiro\s*0\.14–0\.18 USD \/ credit$/ })
+      screen.getByRole('button', { name: 'kiro $0.14–$0.18 / credit' })
     ).toBeVisible()
     expect(
       screen.getByRole('button', {
-        name: 'premium 0.25 USD / credit x3',
+        name: 'premium $0.25 / credit',
       })
     ).toBeVisible()
-    const range = '0.123456789–0.187654321 USD / credit'
-    const mixed = screen.getByRole('button', { name: `mixed ${range} x2` })
+    const range = '$0.123456789–$0.187654321 / credit'
+    const mixed = screen.getByRole('button', { name: `mixed ${range}` })
     expect(within(mixed).getByText(range)).toBeVisible()
-    expect(within(mixed).getByText('x2')).toBeVisible()
+    expect(within(mixed).queryByText('x2')).not.toBeInTheDocument()
   })
 
   it('counts each model once per filter and updates counts when the catalog changes', () => {

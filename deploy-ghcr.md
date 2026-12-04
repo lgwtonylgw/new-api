@@ -70,10 +70,14 @@ docker stats --no-stream new-api
 | 发布镜像 | `bash deploy-image.sh deploy '完整镜像digest引用'` |
 | 预览旧镜像清理，不删除 | `bash deploy-image.sh cleanup` |
 | 实际清理本机旧镜像 | `bash deploy-image.sh cleanup --apply` |
-| 回滚到保存的上一版 | `bash deploy-image.sh rollback` |
+| 发布失败后恢复最后一次健康版本，或在正常运行时回到上一版 | `bash deploy-image.sh rollback` |
 | 本次发布后暂不自动清理 | `AUTO_CLEANUP_IMAGES=0 bash deploy-image.sh deploy '完整镜像digest引用'` |
 
 第一次启用清理，先运行预览并核对列表。
+
+脚本在 `.release/compose-project` 保存 Compose 项目名，在 `.release/current-image` 保存最后一次通过健康检查的镜像。发布失败导致容器缺失时，回滚会使用这些已保存的信息重建服务。
+
+没有可用的健康镜像记录时，脚本会先检查并保存现有容器的镜像。现有容器缺失或健康检查失败时，发布会在替换容器前停止。
 
 ## 3. 镜像保留与清理规则
 
@@ -89,6 +93,7 @@ docker stats --no-stream new-api
 以下情况额外保护，不受数量、天数限制：
 
 - 当前运行的应用镜像。
+- `.release/current-image` 指向的最后一次健康发布镜像。
 - `.release/previous-image` 指向的回滚镜像。
 - 任意运行中或停止的容器仍引用的镜像。
 - 镜像还带其他仓库标签、`stable` 等手动标签。

@@ -136,10 +136,17 @@ function taskIdentifier(data) {
 }
 
 function payload(body) {
-  const root = object(body);
-  const { data, ...envelope } = root;
-  const details = object(data);
-  return Object.keys(details).length ? { ...envelope, ...details } : root;
+  let node = object(body);
+  const layers = [];
+  for (;;) {
+    const { data, ...envelope } = node;
+    const details = object(data);
+    if (!Object.keys(details).length) break;
+    layers.push({ ...envelope, ...details });
+    node = object(details.data);
+  }
+  // Keep the outer task status and identifiers while exposing the provider payload.
+  return layers.length ? Object.assign(Object.create(null), node, ...layers.reverse()) : node;
 }
 
 function resultURL(data) {
@@ -172,7 +179,7 @@ function parseStatus(data) {
   const upstreamStatus = text(data.status).toLowerCase();
   const status = Object.prototype.hasOwnProperty.call(statuses, upstreamStatus) ? statuses[upstreamStatus] : "UNKNOWN";
   const result = { status };
-  if (status === "FAILURE") result.reason = text(object(data.error).message) || text(data.message) || "Video generation failed";
+  if (status === "FAILURE") result.reason = text(object(data.error).message) || text(data.fail_reason) || text(data.message) || "Video generation failed";
   if (status === "SUCCESS") result.progress = "100%";
   else {
     const progress = number(data.progress);

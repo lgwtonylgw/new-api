@@ -91,12 +91,12 @@ func (b *RequestBilling) PrepareForChannel(c *gin.Context, info *relaycommon.Rel
 	if apiErr := b.loadModelPrice(c, info); apiErr != nil {
 		return apiErr
 	}
-	quota, err := common.QuotaRoundStrict(*creditPrice * common.QuotaPerUnit)
+	creditsToReserve := settings.ReservedUpstreamCredits()
+	quota, err := common.QuotaRoundStrict(creditsToReserve * *creditPrice * common.QuotaPerUnit)
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest)
 	}
-	// Reserve the price of one credit. The upstream reports the final quantity
-	// only after execution, so settlement can atomically reserve a difference.
+	// Reserve the configured credits. Model pricing applies at settlement if credits are absent.
 	previousForce := info.ForcePreConsume
 	info.ForcePreConsume = true
 	defer func() { info.ForcePreConsume = previousForce }()

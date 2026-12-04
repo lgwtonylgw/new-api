@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,12 @@ import (
 )
 
 type authTurnstileTransport func(*http.Request) (*http.Response, error)
+
+var oauthTestClientSequence atomic.Uint64
+
+func oauthTestClientAddress() string {
+	return fmt.Sprintf("[2001:db8::%x]:12345", oauthTestClientSequence.Add(1))
+}
 
 func TestRegistrationDoesNotRequireSeparateRegionConfirmation(t *testing.T) {
 	setupSecurityEnrollmentTest(t)
@@ -1319,7 +1326,9 @@ func legacyGitHubOAuthLogin(t *testing.T, provider *legacyGitHubOAuthProvider) *
 	router := gin.New()
 	router.GET("/api/oauth/:provider", HandleOAuth)
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/oauth/"+slug+"?state="+token+"&code=provider-code", nil))
+	request := httptest.NewRequest(http.MethodGet, "/api/oauth/"+slug+"?state="+token+"&code=provider-code", nil)
+	request.RemoteAddr = oauthTestClientAddress()
+	router.ServeHTTP(response, request)
 	return response
 }
 

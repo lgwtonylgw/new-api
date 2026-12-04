@@ -1038,6 +1038,9 @@ func (channel *Channel) ValidateSettings() error {
 		if _, err := common.QuotaRoundStrict(*price * common.QuotaPerUnit); err != nil {
 			return fmt.Errorf("upstream credit price exceeds the per-request quota limit")
 		}
+		if _, err := common.QuotaRoundStrict(channelOtherSettings.ReservedUpstreamCredits() * *price * common.QuotaPerUnit); err != nil {
+			return fmt.Errorf("upstream credit reserve exceeds the per-request quota limit")
+		}
 	}
 	if preset := common.GetAdvancedCustomPreset(channel.Type); preset != nil {
 		channelOtherSettings.AdvancedCustom = preset
