@@ -196,7 +196,7 @@ def remove_image(
         if remaining is None:
             return True
         refreshed = image_from_record(remaining)
-        if set(refreshed.references) - set(image.references):
+        if not refreshed.owned:
             raise RuntimeError("Image gained another reference; stopped without forcing removal.")
         if reference in refreshed.references:
             docker("image", "rm", "--no-prune", reference)
