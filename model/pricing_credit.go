@@ -16,9 +16,20 @@ type PricingCreditRange struct {
 	HasModelPricing bool    `json:"has_model_pricing,omitempty"`
 }
 
-func (r PricingCreditRange) withChannelPrice(price float64) PricingCreditRange {
-	if price == 0 {
+func (r PricingCreditRange) withChannelPrice(price float64, endpoints []constant.EndpointType) PricingCreditRange {
+	if price == 0 || len(endpoints) == 0 {
 		r.HasModelPricing = true
+		return r
+	}
+	hasCreditEndpoint := false
+	for _, endpoint := range endpoints {
+		if isCreditPricingEndpoint(endpoint) {
+			hasCreditEndpoint = true
+		} else {
+			r.HasModelPricing = true
+		}
+	}
+	if !hasCreditEndpoint {
 		return r
 	}
 	if r.MinUSD == 0 || price < r.MinUSD {

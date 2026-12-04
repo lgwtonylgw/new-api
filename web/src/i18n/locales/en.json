@@ -7796,7 +7796,7 @@
     "{{price}} USD / credit": "{{price}} USD / credit",
     "Credit price": "Credit price",
     "Credit prices by group": "Credit prices by group",
-    "Some channels use model pricing": "Some channels use model pricing",
+    "Some requests use model pricing": "Some requests use model pricing",
     "Requests without reported credits use model pricing.": "Requests without reported credits use model pricing."
   },
   "Input Price: Low to High": "Input Price: Low to High",

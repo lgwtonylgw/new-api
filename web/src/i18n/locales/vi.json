@@ -7792,7 +7792,7 @@
     "{{price}} USD / credit": "{{price}} USD / tín dụng",
     "Credit price": "Giá mỗi tín dụng",
     "Credit prices by group": "Giá tín dụng theo nhóm",
-    "Some channels use model pricing": "Một số kênh áp dụng giá của mô hình",
+    "Some requests use model pricing": "Một số yêu cầu áp dụng giá của mô hình",
     "Requests without reported credits use model pricing.": "Yêu cầu không báo số tín dụng sẽ áp dụng giá của mô hình."
   },
   "Input Price: Low to High": "Input Price: Low to High",

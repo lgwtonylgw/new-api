@@ -7792,7 +7792,7 @@
     "{{price}} USD / credit": "{{price}} USD / crédit",
     "Credit price": "Prix par crédit",
     "Credit prices by group": "Prix par crédit et par groupe",
-    "Some channels use model pricing": "Certains canaux appliquent le prix du modèle",
+    "Some requests use model pricing": "Certaines requêtes sont facturées au tarif du modèle",
     "Requests without reported credits use model pricing.": "Le prix du modèle s’applique si aucun crédit n’est déclaré."
   },
   "Input Price: Low to High": "Input Price: Low to High",

@@ -61,6 +61,58 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
+  it('shows each group’s credit prices and keeps multipliers for model-priced routes', () => {
+    const props = toolbarProps()
+    const model: PricingModel = {
+      id: 1,
+      model_name: 'claude-model',
+      quota_type: 0,
+      model_ratio: 1,
+      completion_ratio: 1,
+      enable_groups: ['default', 'kiro', 'premium', 'mixed'],
+      upstream_credit_prices: {
+        kiro: { min_usd: 0.14, max_usd: 0.14 },
+        premium: { min_usd: 0.25, max_usd: 0.25 },
+        mixed: {
+          min_usd: 0.123456789,
+          max_usd: 0.187654321,
+          has_model_pricing: true,
+        },
+      },
+    }
+    render(
+      <PricingSidebar
+        {...props}
+        groups={['default', 'kiro', 'premium', 'mixed']}
+        groupRatios={{ default: 1, kiro: 0.02, premium: 3, mixed: 2 }}
+        models={[
+          model,
+          {
+            ...model,
+            id: 2,
+            model_name: 'another-model',
+            enable_groups: ['kiro', 'premium'],
+            upstream_credit_prices: { kiro: { min_usd: 0.15, max_usd: 0.18 } },
+          },
+        ]}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: /^default\s*x1$/ })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^kiro\s*0\.14–0\.18 USD \/ credit$/ })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', {
+        name: 'premium 0.25 USD / credit x3',
+      })
+    ).toBeVisible()
+    const range = '0.123456789–0.187654321 USD / credit'
+    const mixed = screen.getByRole('button', { name: `mixed ${range} x2` })
+    expect(within(mixed).getByText(range)).toBeVisible()
+    expect(within(mixed).getByText('x2')).toBeVisible()
+  })
+
   it('counts each model once per filter and updates counts when the catalog changes', () => {
     const props = toolbarProps()
     const base: PricingModel = {

@@ -22,23 +22,12 @@ import { GroupBadge } from '@/components/group-badge'
 import { toIntlLocale } from '@/i18n/languages'
 
 import {
+  formatCreditRange,
   hasCreditPrice,
   summarizeCreditPrices,
   type CreditPrice,
 } from '../lib/credit-price'
 import type { PricingModel } from '../types'
-
-function formatCreditRange(range: CreditPrice, locale: string | undefined) {
-  const low = range.min_usd
-  const high = range.max_usd
-  // The channel unit price is always in USD and may have more than two decimals.
-  const format = new Intl.NumberFormat(locale, {
-    maximumSignificantDigits: 17,
-    notation: low < 0.000001 || high >= 1e12 ? 'scientific' : 'standard',
-  })
-  const minimum = format.format(low)
-  return low === high ? minimum : `${minimum}–${format.format(high)}`
-}
 
 export function ModelCreditPrice(props: {
   model: PricingModel
@@ -59,7 +48,7 @@ export function ModelCreditPrice(props: {
       </span>
       {price.has_model_pricing && (
         <span className='text-muted-foreground block'>
-          {t('Some channels use model pricing')}
+          {t('Some requests use model pricing')}
         </span>
       )}
     </span>
@@ -96,7 +85,7 @@ export function ModelCreditPricesByGroup(props: { model: PricingModel }) {
               </div>
               {price.has_model_pricing && (
                 <div className='text-muted-foreground text-xs'>
-                  {t('Some channels use model pricing')}
+                  {t('Some requests use model pricing')}
                 </div>
               )}
             </dd>

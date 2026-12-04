@@ -7792,7 +7792,7 @@
     "{{price}} USD / credit": "{{price}} USD за кредит",
     "Credit price": "Цена за кредит",
     "Credit prices by group": "Цены за кредит по группам",
-    "Some channels use model pricing": "Некоторые каналы применяют цену модели",
+    "Some requests use model pricing": "Некоторые запросы тарифицируются по цене модели",
     "Requests without reported credits use model pricing.": "Если число кредитов не указано, применяется цена модели."
   },
   "Input Price: Low to High": "Input Price: Low to High",

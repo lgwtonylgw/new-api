@@ -7792,7 +7792,7 @@
     "{{price}} USD / credit": "{{price}} 美元/積分",
     "Credit price": "積分價",
     "Credit prices by group": "分組積分價",
-    "Some channels use model pricing": "部分管道依模型定價結算",
+    "Some requests use model pricing": "部分請求依模型定價結算",
     "Requests without reported credits use model pricing.": "上游未回傳積分時，依模型定價結算。"
   },
   "Input Price: Low to High": "輸入價格 · 從低到高",

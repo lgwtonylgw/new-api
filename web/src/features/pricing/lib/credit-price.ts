@@ -30,6 +30,18 @@ export function hasCreditPrice(
   return range?.min_usd !== undefined && range.max_usd !== undefined
 }
 
+export function formatCreditRange(range: CreditPrice, locale?: string) {
+  const low = range.min_usd
+  const high = range.max_usd
+  // The channel unit price is always in USD and may have more than two decimals.
+  const format = new Intl.NumberFormat(locale, {
+    maximumSignificantDigits: 17,
+    notation: low < 0.000001 || high >= 1e12 ? 'scientific' : 'standard',
+  })
+  const minimum = format.format(low)
+  return low === high ? minimum : `${minimum}–${format.format(high)}`
+}
+
 export function summarizeCreditPrices(
   model: PricingModel,
   selectedGroup?: string

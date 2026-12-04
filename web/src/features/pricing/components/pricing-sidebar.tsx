@@ -27,6 +27,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { toIntlLocale } from '@/i18n/languages'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
@@ -37,15 +38,18 @@ import {
   getEndpointTypeLabels,
   getQuotaTypeLabels,
 } from '../constants'
+import { formatCreditRange, hasCreditPrice } from '../lib/credit-price'
 import { hasTaskUsageSchema } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import type { PricingModel, PricingVendor } from '../types'
+import type { PricingCreditRange, PricingModel, PricingVendor } from '../types'
 
 type FilterOption = {
   value: string
   label: string
   count?: number
   suffix?: string
+  creditPrice?: string
+  title?: string
   icon?: ReactNode
 }
 
@@ -90,6 +94,10 @@ function FilterChip(props: {
   active: boolean
   onClick: () => void
 }) {
+  const { option } = props
+  const details = [option.creditPrice, option.suffix ?? option.count].filter(
+    (detail) => detail != null
+  )
   return (
     <Button
       type='button'
@@ -97,25 +105,30 @@ function FilterChip(props: {
       size='sm'
       onClick={props.onClick}
       aria-pressed={props.active}
-      className='h-auto max-w-full gap-1.5 px-2 py-1 text-xs'
-      title={props.option.label}
-    >
-      {props.option.icon && (
-        <span className='shrink-0'>{props.option.icon}</span>
+      aria-label={
+        option.creditPrice ? [option.label, ...details].join(' ') : undefined
+      }
+      className={cn(
+        'h-auto max-w-full gap-1.5 px-2 py-1 text-xs',
+        option.creditPrice && 'flex-wrap justify-start text-start'
       )}
-      <span className='truncate'>{props.option.label}</span>
-      {(props.option.suffix || props.option.count != null) && (
+      title={option.title ?? option.label}
+    >
+      {option.icon && <span className='shrink-0'>{option.icon}</span>}
+      <span className='max-w-full truncate'>{option.label}</span>
+      {details.map((detail) => (
         <span
+          key={detail}
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[12px]',
+            'max-w-full shrink-0 rounded-md px-1.5 py-0.5 text-[12px] wrap-anywhere whitespace-normal',
             props.active
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'
           )}
         >
-          {props.option.suffix ?? props.option.count}
+          {detail}
         </span>
-      )}
+      ))}
     </Button>
   )
 }
@@ -151,11 +164,13 @@ function FilterSection(props: FilterSectionProps) {
 export const PricingSidebar = memo(function PricingSidebar(
   props: PricingSidebarProps
 ) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const counts = useMemo(() => {
     const vendors = new Map<string, number>()
     const tags = new Map<string, number>()
     const endpoints = new Map<string, number>()
+    const groupCreditPrices = new Map<string, PricingCreditRange>()
     const quotas = { token: 0, request: 0, task: 0 }
     for (const model of props.models) {
       if (model.vendor_name) {
@@ -172,6 +187,26 @@ export const PricingSidebar = memo(function PricingSidebar(
       for (const endpoint of new Set(model.supported_endpoint_types ?? [])) {
         endpoints.set(endpoint, (endpoints.get(endpoint) ?? 0) + 1)
       }
+      for (const group of model.enable_groups) {
+        const prices = model.upstream_credit_prices
+        const price =
+          prices && Object.hasOwn(prices, group) ? prices[group] : undefined
+        const range = groupCreditPrices.get(group) ?? {}
+        if (hasCreditPrice(price)) {
+          range.min_usd = Math.min(
+            range.min_usd ?? price.min_usd,
+            price.min_usd
+          )
+          range.max_usd = Math.max(
+            range.max_usd ?? price.max_usd,
+            price.max_usd
+          )
+          range.has_model_pricing ||= price.has_model_pricing
+        } else {
+          range.has_model_pricing = true
+        }
+        groupCreditPrices.set(group, range)
+      }
       if (hasTaskUsageSchema(model)) {
         quotas.task++
       } else if (model.quota_type === 0) {
@@ -180,7 +215,7 @@ export const PricingSidebar = memo(function PricingSidebar(
         quotas.request++
       }
     }
-    return { vendors, tags, endpoints, quotas }
+    return { vendors, tags, endpoints, quotas, groupCreditPrices }
   }, [props.models])
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
@@ -206,11 +241,28 @@ export const PricingSidebar = memo(function PricingSidebar(
       value: FILTER_ALL,
       label: t('All Groups'),
     },
-    ...props.groups.map((group) => ({
-      value: group,
-      label: group,
-      suffix: formatGroupRatio(props.groupRatios?.[group]),
-    })),
+    ...props.groups.map((group) => {
+      const ratio = formatGroupRatio(props.groupRatios?.[group])
+      const price = counts.groupCreditPrices.get(group)
+      if (!hasCreditPrice(price)) {
+        return { value: group, label: group, suffix: ratio }
+      }
+
+      const creditPrice = t('{{price}} USD / credit', {
+        price: formatCreditRange(price, locale),
+      })
+      const suffix = price.has_model_pricing ? ratio : undefined
+      const billingNote = price.has_model_pricing
+        ? t('Some requests use model pricing')
+        : t('Requests without reported credits use model pricing.')
+      return {
+        value: group,
+        label: group,
+        creditPrice,
+        suffix,
+        title: `${group}\n${billingNote}`,
+      }
+    }),
   ]
 
   const quotaOptions: FilterOption[] = [

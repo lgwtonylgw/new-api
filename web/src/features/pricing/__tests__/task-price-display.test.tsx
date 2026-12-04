@@ -388,7 +388,7 @@ it('shows the selected group credit range on cards and the visible range with al
     <ModelCard model={creditModel} selectedGroup='default' onClick={onClick} />
   )
   expect(screen.getByText(/0\.06\s*–\s*0\.09 USD \/ credit/)).toBeVisible()
-  expect(screen.getByText('Some channels use model pricing')).toBeVisible()
+  expect(screen.getByText('Some requests use model pricing')).toBeVisible()
 
   view.rerender(
     <ModelCard model={creditModel} selectedGroup='all' onClick={onClick} />
@@ -409,7 +409,7 @@ it('shows the configured USD unit price in the table without applying group or r
   )
   expect(screen.getByText('0.12 USD / credit')).toBeVisible()
   expect(
-    screen.queryByText('Some channels use model pricing')
+    screen.queryByText('Some requests use model pricing')
   ).not.toBeInTheDocument()
 
   view.rerender(
@@ -418,9 +418,7 @@ it('shows the configured USD unit price in the table without applying group or r
       options={{ selectedGroup: 'standard' }}
     />
   )
-  expect(
-    screen.queryByText('Credit price')
-  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Credit price')).not.toBeInTheDocument()
 })
 
 it('lists credit quotes by group in model details and explains the model price fallback', () => {

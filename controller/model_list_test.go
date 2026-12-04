@@ -298,6 +298,11 @@ func TestModelSquareCreditPricesByVisibleGroup(t *testing.T) {
 			require.NoError(t, db.Create(&model.Model{
 				ModelName: "catalog-vector", Status: 1, Endpoints: `{"embeddings":"/v1/embeddings"}`,
 			}).Error)
+			dualProtocol := model.Channel{
+				Name: "Gemini", Key: "fixture", Type: constant.ChannelTypeGemini, Group: "default",
+				Models: "gemini-2.5-flash", Status: enabled, OtherSettings: `{"upstream_credit_price_usd":0.14}`,
+			}
+			require.NoError(t, dualProtocol.Insert())
 			higher := addChannel("default", "shared", `{"upstream_credit_price_usd":0.09}`, enabled)
 			addChannel("default", "shared", "", enabled)
 			addChannel("standard", "shared", `{"upstream_credit_price_usd":0}`, enabled)
@@ -317,6 +322,9 @@ func TestModelSquareCreditPricesByVisibleGroup(t *testing.T) {
 				"standard": {HasModelPricing: true},
 			}, guest["shared"].UpstreamCreditPrices)
 			assert.Equal(t, map[string]model.PricingCreditRange{"default": {MinUSD: 0.06, MaxUSD: 0.06}}, guest["single"].UpstreamCreditPrices)
+			assert.Equal(t, map[string]model.PricingCreditRange{
+				"default": {MinUSD: 0.14, MaxUSD: 0.14, HasModelPricing: true},
+			}, guest["gemini-2.5-flash"].UpstreamCreditPrices)
 			assert.Empty(t, guest["gpt-image-1"].UpstreamCreditPrices)
 			assert.Empty(t, guest["sora-2"].UpstreamCreditPrices)
 			for _, name := range []string{"text-embedding-3-small", "mapped-vector", "catalog-vector"} {

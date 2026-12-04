@@ -337,11 +337,11 @@ func updatePricing() {
 				}
 				taskModel := slices.ContainsFunc(pluginGeneration.PluginsByModel(ability.Model), usesTaskChannel) ||
 					(modelName != ability.Model && slices.ContainsFunc(pluginGeneration.PluginsByModel(modelName), usesTaskChannel))
-				if cyclicMapping || isKnownEmbeddingModel(modelName) || taskModel || !slices.ContainsFunc(channelTypes, isCreditPricingEndpoint) {
+				if cyclicMapping || isKnownEmbeddingModel(modelName) || taskModel {
 					price = 0
 				}
 			}
-			prices[ability.Group] = prices[ability.Group].withChannelPrice(price)
+			prices[ability.Group] = prices[ability.Group].withChannelPrice(price, channelTypes)
 		}
 		if groupModelSupportEndpointTypes[ability.Group] == nil {
 			groupModelSupportEndpointTypes[ability.Group] = make(map[string][]constant.EndpointType)
