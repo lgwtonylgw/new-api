@@ -259,7 +259,7 @@ func TestApplySystemPromptIfNeededSkipsToolLoadingMessages(t *testing.T) {
 				Messages: append([]dto.Message(nil), tt.messages...),
 			}
 
-			applySystemPromptIfNeeded(c, info, request)
+			ApplyChatChannelSystemPrompt(c, info, request)
 
 			require.Len(t, request.Messages, len(tt.wantMessages))
 			for i, want := range tt.wantMessages {

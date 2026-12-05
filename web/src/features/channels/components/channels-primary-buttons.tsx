@@ -29,6 +29,7 @@ import {
   ListChecks,
   RefreshCw,
   ArrowUpFromLine,
+  Scale,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -68,12 +69,14 @@ import {
 import type { ChannelSortBy } from '../types'
 import { ChannelSortControl } from './channel-priority-controls'
 import { useChannels } from './channels-provider'
+import { ChannelCostComparisonDialog } from './dialogs/channel-cost-comparison-dialog'
 
 const route = getRouteApi('/_authenticated/channels/')
 
 export function ChannelsPrimaryButtons() {
   const { t } = useTranslation()
   const navigate = route.useNavigate()
+  const directoryFiltered = route.useSearch().directory != null
   const {
     setOpen,
     setCurrentRow,
@@ -88,9 +91,15 @@ export function ChannelsPrimaryButtons() {
   } = useChannels()
   const queryClient = useQueryClient()
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [showCostComparison, setShowCostComparison] = useState(false)
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
   const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
   const currentUser = useAuthStore((s) => s.auth.user)
+  const canOperate = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.OPERATE
+  )
   const canEditSensitive = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
@@ -139,7 +148,8 @@ export function ChannelsPrimaryButtons() {
             <Switch
               id='tag-mode'
               size='sm'
-              checked={enableTagMode}
+              checked={!directoryFiltered && enableTagMode}
+              disabled={directoryFiltered}
               onCheckedChange={handleTagModeToggle}
             />
           </div>
@@ -201,7 +211,8 @@ export function ChannelsPrimaryButtons() {
 
             <DropdownMenuCheckboxItem
               className='sm:hidden'
-              checked={enableTagMode}
+              checked={!directoryFiltered && enableTagMode}
+              disabled={directoryFiltered}
               onCheckedChange={handleTagModeToggle}
             >
               <Tags className='mr-2 h-4 w-4' />
@@ -229,6 +240,16 @@ export function ChannelsPrimaryButtons() {
               {t('Update All Balances')}
               <DropdownMenuShortcut>
                 <DollarSign className='h-4 w-4' />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              onClick={() => setShowCostComparison(true)}
+              disabled={!canOperate}
+            >
+              {t('Upstream cost comparison')}
+              <DropdownMenuShortcut>
+                <Scale className='size-4' />
               </DropdownMenuShortcut>
             </DropdownMenuItem>
 
@@ -288,6 +309,10 @@ export function ChannelsPrimaryButtons() {
         </DropdownMenu>
       </div>
 
+      <ChannelCostComparisonDialog
+        open={showCostComparison}
+        onOpenChange={setShowCostComparison}
+      />
       <ConfirmDialog
         open={showDeleteDialog}
         onOpenChange={setShowDeleteDialog}

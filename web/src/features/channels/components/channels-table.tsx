@@ -58,6 +58,7 @@ import {
   CHANNEL_STATUS,
   CHANNEL_STATUS_OPTIONS,
 } from '../constants'
+import { useChannelDirectories } from '../hooks/use-channel-directories'
 import { useChannelPriorityDrag } from '../hooks/use-channel-priority-drag'
 import { useChannelPriorityOrder } from '../hooks/use-channel-priority-order'
 import {
@@ -104,8 +105,10 @@ function isDisabledChannelRow(channel: Channel) {
 
 export function ChannelsTable() {
   const { t } = useTranslation()
+  const search = route.useSearch()
+  const directory = search.directory
   const {
-    enableTagMode,
+    enableTagMode: tagMode,
     sorting,
     setSorting,
     batchMode,
@@ -113,6 +116,7 @@ export function ChannelsTable() {
     setSensitiveVisible,
     priorityActionContainer,
   } = useChannels()
+  const enableTagMode = directory == null && tagMode
   const isMobile = useMediaQuery('(max-width: 640px)')
 
   const idSort = sorting[0]?.id === 'id'
@@ -127,7 +131,7 @@ export function ChannelsTable() {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
+    search,
     navigate: route.useNavigate(),
     pagination: {
       defaultPage: 1,
@@ -235,6 +239,7 @@ export function ChannelsTable() {
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: channelsQueryKeys.list({
+      directory_id: directory,
       keyword: globalFilter,
       model: modelFilter,
       group:
@@ -259,6 +264,7 @@ export function ChannelsTable() {
       if (shouldSearch) {
         return requireServerSuccess(
           await searchChannels({
+            directory_id: directory,
             keyword: globalFilter,
             model: modelFilter,
             group:
@@ -283,6 +289,7 @@ export function ChannelsTable() {
       } else {
         return requireServerSuccess(
           await getChannels({
+            directory_id: directory,
             group:
               groupFilter.length > 0 && !groupFilter.includes('all')
                 ? groupFilter[0]
@@ -304,7 +311,14 @@ export function ChannelsTable() {
         )
       }
     },
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => {
+      const previousParams = previousQuery?.queryKey[2] as
+        | { directory_id?: number }
+        | undefined
+      return previousParams?.directory_id === directory
+        ? previousData
+        : undefined
+    },
   })
 
   // Apply tag aggregation if tag mode is enabled
@@ -344,6 +358,7 @@ export function ChannelsTable() {
     sorting,
     idSort,
     enableTagMode,
+    directory,
     columnFilters,
     globalFilter,
     pagination,
@@ -378,7 +393,15 @@ export function ChannelsTable() {
   )
 
   // Reuse the same handle cell in the table and channel cards.
-  const baseColumns = useChannelsColumns({ enableSelection: batchMode })
+  const { data: directories } = useChannelDirectories()
+  const directoryNames = useMemo(
+    () => new Map(directories?.map(({ id, name }) => [id, name])),
+    [directories]
+  )
+  const baseColumns = useChannelsColumns({
+    enableSelection: batchMode,
+    directoryNames,
+  })
   const columns = useMemo<ColumnDef<Channel>[]>(
     () =>
       reorderActive

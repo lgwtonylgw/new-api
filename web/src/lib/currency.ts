@@ -485,6 +485,18 @@ export function formatBillingCurrencyFromUSD(
   return formatCurrencyValue(value, merged, meta)
 }
 
+export function formatFixedUSD(
+  amount: number | null | undefined,
+  options?: CurrencyFormatOptions
+): string {
+  if (amount == null || !Number.isFinite(amount)) return '-'
+  const meta = getBillingDisplayMeta({
+    ...DEFAULT_CURRENCY_CONFIG,
+    quotaDisplayType: 'USD',
+  })
+  return formatCurrencyValue(amount, mergeOptions(options), meta)
+}
+
 /**
  * Format raw quota values (token units) to display currency.
  *

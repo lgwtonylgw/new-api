@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { type Table } from '@tanstack/react-table'
-import { Power, PowerOff, Tag, Trash2 } from 'lucide-react'
+import type { Table } from '@tanstack/react-table'
+import { FolderInput, Power, PowerOff, Tag, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -47,6 +47,7 @@ import {
   handleBatchSetTag,
 } from '../lib'
 import type { Channel } from '../types'
+import { MoveChannelsDirectoryDialog } from './dialogs/channel-directory-dialogs'
 
 interface DataTableBulkActionsProps<TData> {
   table: Table<TData>
@@ -58,6 +59,7 @@ export function DataTableBulkActions<TData>({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [showTagDialog, setShowTagDialog] = useState(false)
+  const [showDirectoryDialog, setShowDirectoryDialog] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [tagValue, setTagValue] = useState('')
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -109,6 +111,18 @@ export function DataTableBulkActions<TData>({
   return (
     <>
       <BulkActionsToolbar table={table} entityName='channel'>
+        {hasPermission(currentUser, 'channel', 'write') && (
+          <Button
+            variant='outline'
+            size='icon'
+            className='size-8'
+            onClick={() => setShowDirectoryDialog(true)}
+            title={t('Move to directory')}
+            aria-label={t('Move to directory')}
+          >
+            <FolderInput />
+          </Button>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -210,6 +224,14 @@ export function DataTableBulkActions<TData>({
           </TooltipContent>
         </Tooltip>
       </BulkActionsToolbar>
+
+      {showDirectoryDialog && (
+        <MoveChannelsDirectoryDialog
+          ids={selectedIds}
+          onClose={() => setShowDirectoryDialog(false)}
+          onMoved={handleClearSelection}
+        />
+      )}
 
       {/* Set Tag Dialog */}
       <Dialog

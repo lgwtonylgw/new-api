@@ -27,7 +27,10 @@ import type {
   BatchDeleteParams,
   BatchSetTagParams,
   Channel,
+  ChannelDirectory,
   ChannelBalanceResponse,
+  ChannelCostComparisonConfig,
+  ChannelCostComparisonTask,
   ChannelOpsResponse,
   ChannelTestResponse,
   CopyChannelParams,
@@ -42,6 +45,31 @@ import type {
   SearchChannelsResponse,
   TagOperationParams,
 } from './types'
+
+export async function getChannelCostComparison(
+  taskId?: string,
+  signal?: AbortSignal
+) {
+  const response = await api.get<{
+    success: boolean
+    data: ChannelCostComparisonTask | null
+  }>('/api/channel/cost_comparison', {
+    params: { task_id: taskId },
+    signal,
+    disableDuplicate: true,
+  })
+  return requireServerSuccess(response.data).data
+}
+
+export async function startChannelCostComparison(
+  config: ChannelCostComparisonConfig
+) {
+  const response = await api.post<{
+    success: boolean
+    data: ChannelCostComparisonTask
+  }>('/api/channel/cost_comparison', config, channelActionConfig())
+  return requireServerSuccess(response.data).data
+}
 
 const channelActionConfig = (
   config: ApiRequestConfig = {}
@@ -140,6 +168,50 @@ export async function getChannels(
 ): Promise<GetChannelsResponse> {
   const res = await api.get('/api/channel', { params })
   return res.data
+}
+
+export async function getChannelDirectories(): Promise<ChannelDirectory[]> {
+  const response = await api.get<{
+    success: boolean
+    data: ChannelDirectory[]
+  }>('/api/channel/directories')
+  return requireServerSuccess(response.data).data
+}
+
+export async function saveChannelDirectory(name: string, id?: number) {
+  const response =
+    id == null
+      ? await api.post(
+          '/api/channel/directories',
+          { name },
+          channelActionConfig()
+        )
+      : await api.put(
+          `/api/channel/directories/${id}`,
+          { name },
+          channelActionConfig()
+        )
+  return requireServerSuccess(response.data)
+}
+
+export async function deleteChannelDirectory(id: number) {
+  const response = await api.delete(
+    `/api/channel/directories/${id}`,
+    channelActionConfig()
+  )
+  return requireServerSuccess(response.data)
+}
+
+export async function moveChannelsToDirectory(
+  ids: number[],
+  directoryId: number
+) {
+  const response = await api.put(
+    '/api/channel/directory',
+    { ids, directory_id: directoryId },
+    channelActionConfig()
+  )
+  return requireServerSuccess(response.data)
 }
 
 /**

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +82,9 @@ type TokenCountMeta struct {
 }
 
 type RelayInfo struct {
+	// BeforeUpstreamRequest lets a channel probe validate the final HTTP request.
+	BeforeUpstreamRequest func(*http.Request) error `json:"-"`
+
 	TokenId           int
 	TokenKey          string
 	TokenGroup        string

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { CHANNEL_TYPE_VLLM, CHANNEL_TYPE_SGLANG } from '../constants'
 import { useChannels } from './channels-provider'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
+import { MoveChannelsDirectoryDialog } from './dialogs/channel-directory-dialogs'
 import { ChannelTestDialog } from './dialogs/channel-test-dialog'
 import { CopyChannelDialog } from './dialogs/copy-channel-dialog'
 import { EditTagDialog } from './dialogs/edit-tag-dialog'
@@ -50,6 +51,14 @@ export function ChannelsDialogs() {
             onTestChannel={() => setOpen('test-channel')}
           />
         )}
+      {open === 'move-to-directory' && currentRow && (
+        <MoveChannelsDirectoryDialog
+          key={currentRow.id}
+          ids={[currentRow.id]}
+          initialDirectoryId={currentRow.directory_id}
+          onClose={() => setOpen(null)}
+        />
+      )}
       {/* Channel Create/Update Drawer */}
       <ChannelMutateDrawer
         open={open === 'create-channel' || open === 'update-channel'}

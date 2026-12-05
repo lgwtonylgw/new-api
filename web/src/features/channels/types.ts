@@ -59,6 +59,7 @@ export const channelSchema = z.object({
   auto_ban: z.number().nullish(),
   other_info: z.string().default(''),
   tag: z.string().nullish(),
+  directory_id: z.number().int().positive().nullish(),
   setting: z.string().nullish(),
   param_override: z.string().nullish(),
   header_override: z.string().nullish(),
@@ -74,6 +75,11 @@ export const channelSchema = z.object({
 })
 
 export type Channel = z.infer<typeof channelSchema>
+
+export type ChannelDirectory = {
+  id: number
+  name: string
+}
 
 // ============================================================================
 // Channel Settings Types
@@ -282,6 +288,7 @@ export type ChannelSortBy =
 export type ChannelSortOrder = 'asc' | 'desc'
 
 export interface GetChannelsParams {
+  directory_id?: number
   p?: number
   page_size?: number
   status?: string // 'enabled', 'disabled', or empty for all
@@ -294,6 +301,7 @@ export interface GetChannelsParams {
 }
 
 export interface SearchChannelsParams {
+  directory_id?: number
   keyword?: string
   group?: string
   model?: string
@@ -309,6 +317,87 @@ export interface SearchChannelsParams {
 
 export interface ChannelTestParams {
   test_model?: string
+}
+
+export type ChannelCostSource = 'usage' | 'credits' | 'group_ratio'
+export type ChannelCostEndpoint = 'openai' | 'openai-response' | 'anthropic'
+
+export interface ChannelCostGroupRates {
+  ratio?: number
+  input?: number
+  output?: number
+  cache_read?: number
+  cache_write?: number
+}
+
+export interface ChannelCostSide {
+  channel_id: number
+  source: ChannelCostSource
+  usd_per_unit: number
+  group_rates?: ChannelCostGroupRates
+}
+
+export interface ChannelCostComparisonConfig {
+  channels: [ChannelCostSide, ChannelCostSide]
+  model: string
+  endpoint: ChannelCostEndpoint
+  stream: boolean
+  reasoning: '' | 'low' | 'medium' | 'high'
+  rounds: number
+  stop_at_usd: number
+  dedicated_keys: boolean
+}
+
+export interface ChannelCostSample {
+  turn: number
+  channel_id: number
+  scenario: 'short' | 'cold' | 'warm'
+  round: number
+  status?: number
+  error?: 'timeout' | 'request_failed' | 'incomplete'
+  verified: boolean
+  returned_model?: string
+  mapped_model?: string
+  request_fingerprint?: string
+  request_profile?: {
+    endpoint: string
+    max_output: number
+    reasoning?: string
+    service_tier?: string
+  }
+  duration_ms: number
+  first_response_ms?: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  usage_source?: string
+  raw_units?: number
+  cost_usd?: number
+}
+
+export interface ChannelCostComparisonTask {
+  task_id: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed'
+  payload: ChannelCostComparisonConfig
+  state: { processed: number; total: number } | null
+  result: {
+    channels: [string, string]
+    samples: ChannelCostSample[]
+    planned: number
+    stop_reason?:
+      | 'usage_unavailable'
+      | 'usage_changed'
+      | 'usage_pending'
+      | 'credits_unavailable'
+      | 'estimate_unavailable'
+      | 'credentials_changed'
+      | 'request_unbounded'
+      | 'time_limit'
+      | 'cost_limit'
+  } | null
+  error: string
+  created_at: number
 }
 
 export interface CopyChannelParams {

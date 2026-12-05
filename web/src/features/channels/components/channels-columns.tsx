@@ -621,11 +621,13 @@ export function BalanceCell({ channel }: { channel: Channel }) {
 export function useChannelsColumns(
   options: {
     enableSelection?: boolean
+    directoryNames?: ReadonlyMap<number, string>
   } = {}
 ): ColumnDef<Channel>[] {
   const { t, i18n } = useTranslation()
   const { sensitiveVisible } = useChannels()
   const enableSelection = options.enableSelection ?? true
+  const directoryNames = options.directoryNames
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   // The column definitions only depend on the translation function, the active
   // locale, and sensitive-data visibility. Memoizing keeps the array (and every
@@ -771,6 +773,16 @@ export function useChannelsColumns(
                   )}
                   <UpstreamUpdateTags channel={channel} />
                 </div>
+                {sensitiveVisible &&
+                  channel.directory_id != null &&
+                  directoryNames?.has(channel.directory_id) && (
+                    <span
+                      className='text-muted-foreground max-w-full truncate text-xs'
+                      title={directoryNames.get(channel.directory_id)}
+                    >
+                      {directoryNames.get(channel.directory_id)}
+                    </span>
+                  )}
                 {channel.remark && (
                   <TooltipProvider delay={200}>
                     <Tooltip>
@@ -1268,6 +1280,6 @@ export function useChannelsColumns(
         meta: { pinned: 'right' as const },
       },
     ],
-    [enableSelection, t, locale, sensitiveVisible]
+    [enableSelection, t, locale, sensitiveVisible, directoryNames]
   )
 }

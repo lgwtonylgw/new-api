@@ -63,6 +63,65 @@ func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+func TestChannelDirectoryFiltersListAndSearch(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ChannelDirectory{}))
+	first, err := model.SaveChannelDirectory(0, "First relay")
+	require.NoError(t, err)
+	second, err := model.SaveChannelDirectory(0, "Other relay")
+	require.NoError(t, err)
+	channels := []model.Channel{
+		{Name: "shared alpha", Type: constant.ChannelTypeOpenAI, Tag: common.GetPointer("shared")},
+		{Name: "shared beta", Type: constant.ChannelTypeAnthropic, Tag: common.GetPointer("shared")},
+		{Name: "shared unfiled", Type: constant.ChannelTypeOpenAI, Tag: common.GetPointer("shared")},
+	}
+	require.NoError(t, db.Create(&channels).Error)
+	require.NoError(t, model.MoveChannelsToDirectory([]int{channels[0].Id}, &first.Id))
+	require.NoError(t, model.MoveChannelsToDirectory([]int{channels[1].Id}, &second.Id))
+
+	engine := gin.New()
+	engine.GET("/channels", GetAllChannels)
+	engine.GET("/channels/search", SearchChannels)
+	engine.PUT("/channels/directory", MoveChannelsToDirectory)
+	for _, tc := range []struct {
+		path string
+		id   int
+	}{
+		{fmt.Sprintf("/channels?directory_id=%d&tag_mode=true&page_size=1", first.Id), channels[0].Id},
+		{fmt.Sprintf("/channels/search?directory_id=%d&keyword=shared&tag_mode=true&page_size=1", second.Id), channels[1].Id},
+		{"/channels/search?directory_id=0&keyword=shared", channels[2].Id},
+	} {
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		require.Equal(t, http.StatusOK, response.Code)
+		var result struct {
+			Success bool
+			Data    struct {
+				Items []model.Channel
+				Total int
+			}
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		require.True(t, result.Success, response.Body.String())
+		assert.Equal(t, 1, result.Data.Total)
+		require.Len(t, result.Data.Items, 1)
+		assert.Equal(t, tc.id, result.Data.Items[0].Id)
+	}
+
+	request := httptest.NewRequest(http.MethodPut, "/channels/directory",
+		strings.NewReader(fmt.Sprintf(`{"ids":[%d],"directory_id":0}`, channels[0].Id)))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct{ Success bool }
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	moved, err := model.GetChannelById(channels[0].Id, false)
+	require.NoError(t, err)
+	assert.Nil(t, moved.DirectoryID)
+}
+
 func initModelListColumnNames(t *testing.T) {
 	t.Helper()
 

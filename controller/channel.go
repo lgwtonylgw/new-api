@@ -192,11 +192,16 @@ func GetChannelDefaultBaseURLs(c *gin.Context) {
 }
 
 func GetAllChannels(c *gin.Context) {
+	directoryID, ok := parseChannelDirectoryFilter(c)
+	if !ok {
+		return
+	}
 	pageInfo := common.GetPageQuery(c)
 	channelData := make([]*model.Channel, 0)
 	idSort, _ := strconv.ParseBool(c.Query("id_sort"))
 	sortOptions := model.NewChannelSortOptions(c.Query("sort_by"), c.Query("sort_order"), idSort)
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
+	enableTagMode = enableTagMode && directoryID == nil
 	groupFilter := model.NormalizeChannelGroupFilter(c.Query("group"))
 	statusParam := c.Query("status")
 	// statusFilter: -1 all, 1 enabled, 0 disabled (include auto & manual)
@@ -241,13 +246,13 @@ func GetAllChannels(c *gin.Context) {
 			channelData = append(channelData, tagChannels...)
 		}
 	} else {
-		if err := buildChannelListQuery(groupFilter, statusFilter, typeFilter).Count(&total).Error; err != nil {
+		if err := model.ApplyChannelDirectoryFilter(buildChannelListQuery(groupFilter, statusFilter, typeFilter), directoryID).Count(&total).Error; err != nil {
 			common.SysError(common.LogText("failed to count channels: %s", err.Error()))
 			common.ApiErrorT(c, "Failed to count channels. Please try again later")
 			return
 		}
 
-		err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter)).
+		err := sortOptions.Apply(model.ApplyChannelDirectoryFilter(buildChannelListQuery(groupFilter, statusFilter, typeFilter), directoryID)).
 			Limit(pageInfo.GetPageSize()).
 			Offset(pageInfo.GetStartIdx()).
 			Omit("key").
@@ -263,7 +268,7 @@ func GetAllChannels(c *gin.Context) {
 		clearChannelInfo(datum)
 	}
 
-	countQuery := buildChannelListQuery(groupFilter, statusFilter, -1)
+	countQuery := model.ApplyChannelDirectoryFilter(buildChannelListQuery(groupFilter, statusFilter, -1), directoryID)
 	var results []struct {
 		Type  int64
 		Count int64
@@ -364,6 +369,10 @@ func FixChannelsAbilities(c *gin.Context) {
 }
 
 func SearchChannels(c *gin.Context) {
+	directoryID, ok := parseChannelDirectoryFilter(c)
+	if !ok {
+		return
+	}
 	keyword := c.Query("keyword")
 	group := c.Query("group")
 	modelKeyword := c.Query("model")
@@ -372,6 +381,7 @@ func SearchChannels(c *gin.Context) {
 	idSort, _ := strconv.ParseBool(c.Query("id_sort"))
 	sortOptions := model.NewChannelSortOptions(c.Query("sort_by"), c.Query("sort_order"), idSort)
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
+	enableTagMode = enableTagMode && directoryID == nil
 	channelData := make([]*model.Channel, 0)
 	if enableTagMode {
 		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
@@ -399,6 +409,15 @@ func SearchChannels(c *gin.Context) {
 			return
 		}
 		channelData = channels
+	}
+
+	if directoryID != nil {
+		channelData = slices.DeleteFunc(channelData, func(channel *model.Channel) bool {
+			if channel.DirectoryID == nil {
+				return *directoryID != 0
+			}
+			return *channel.DirectoryID != *directoryID
+		})
 	}
 
 	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 {

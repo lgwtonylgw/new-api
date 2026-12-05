@@ -15,11 +15,13 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 
 	"github.com/gin-gonic/gin"
 )
 
-func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeneralOpenAIRequest) {
+// ApplyChatChannelSystemPrompt applies the channel prompt to a Chat request.
+func ApplyChatChannelSystemPrompt(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeneralOpenAIRequest) {
 	if info == nil || request == nil {
 		return
 	}
@@ -70,6 +72,25 @@ func applySystemPromptIfNeeded(c *gin.Context, info *relaycommon.RelayInfo, requ
 		request.Messages[i].Content = contents
 		return
 	}
+}
+
+func shouldRelayTextViaResponses(info *relaycommon.RelayInfo, passThroughGlobal bool) bool {
+	return !passThroughGlobal && !info.ChannelSetting.PassThroughBodyEnabled &&
+		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)
+}
+
+// TryChannelTestViaResponses applies the normal protocol policy to a fixed
+// channel probe without invoking customer billing or relay retries.
+func TryChannelTestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request dto.Request) (*dto.Usage, *types.NewAPIError, bool) {
+	if (info.RelayMode != relayconstant.RelayModeChatCompletions && info.RelayFormat != types.RelayFormatClaude) ||
+		!shouldRelayTextViaResponses(info, model_setting.GetGlobalSettings().PassThroughRequestEnabled) {
+		return nil, nil, false
+	}
+	if chat, ok := request.(*dto.GeneralOpenAIRequest); ok {
+		ApplyChatChannelSystemPrompt(c, info, chat)
+	}
+	usage, err := textRequestViaResponses(c, info, adaptor, request)
+	return usage, err, true
 }
 
 func textRequestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel.Adaptor, request any) (*dto.Usage, *types.NewAPIError) {
