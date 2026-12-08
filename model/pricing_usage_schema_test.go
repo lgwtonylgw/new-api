@@ -60,7 +60,9 @@ func TestPricingCarriesTaskUsageSchemaAndRefreshesWithPluginGeneration(t *testin
 }`)
 	_, err = jsplugin.DefaultRegistry.Register(updatedSource, jsplugin.Options{})
 	require.NoError(t, err)
-	lastGetPricingTime = time.Now().Add(-2 * time.Minute)
+	expired := *cachedPricing.Load()
+	expired.updatedAt = time.Now().Add(-2 * time.Minute)
+	cachedPricing.Store(&expired)
 
 	refreshedPricing := pricingByModel(GetPricing())
 	require.Len(t, refreshedPricing["pricing-usage-model"].BillingUsageSchema, 2)

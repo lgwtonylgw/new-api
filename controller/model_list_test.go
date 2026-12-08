@@ -403,6 +403,56 @@ func TestModelSquareCreditPricesByVisibleGroup(t *testing.T) {
 	}
 }
 
+func TestGetUserGroupsIncludesCreditPriceOnRequest(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+		model.InvalidatePricingCache()
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Standard","kiro":"Credit and token pricing"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"kiro":0.02,"private":1}`))
+	user := model.User{Username: "group-price-test", Group: "default"}
+	require.NoError(t, db.Create(&user).Error)
+	for _, channel := range []model.Channel{
+		{Group: "kiro", Models: "claude-credit", OtherSettings: `{"upstream_credit_price_usd":0.14}`},
+		{Group: "kiro", Models: "claude-credit-variant", OtherSettings: `{"upstream_credit_price_usd":0.18}`},
+		{Group: "kiro,default", Models: "claude-token"},
+		{Group: "private", Models: "claude-credit", OtherSettings: `{"upstream_credit_price_usd":0.7}`},
+	} {
+		channel.Status = common.ChannelStatusEnabled
+		channel.Type = constant.ChannelTypeOpenAI
+		require.NoError(t, channel.Insert())
+	}
+	hiddenModel := model.Model{ModelName: "claude-credit-variant", Status: 1}
+	require.NoError(t, db.Create(&hiddenModel).Error)
+	require.NoError(t, db.Model(&hiddenModel).Update("status", 0).Error)
+	model.InvalidatePricingCache()
+	assert.NotContains(t, pricingByModelName(model.GetPricing()), hiddenModel.ModelName)
+
+	type groupPrice struct {
+		Ratio       float64                   `json:"ratio"`
+		CreditPrice *model.PricingCreditRange `json:"credit_price"`
+	}
+	getGroups := func(path string) map[string]groupPrice {
+		return modelSquareData[map[string]groupPrice](t, func(c *gin.Context) {
+			c.Set("id", user.Id)
+			GetUserGroups(c)
+		}, path, "")
+	}
+	ordinary := getGroups("/api/user/self/groups")
+	assert.Nil(t, ordinary["kiro"].CreditPrice)
+	groups := getGroups("/api/user/self/groups?include_credit_prices=true")
+	assert.Equal(t, 0.02, groups["kiro"].Ratio)
+	require.NotNil(t, groups["kiro"].CreditPrice)
+	assert.Equal(t, model.PricingCreditRange{MinUSD: 0.14, MaxUSD: 0.18, HasModelPricing: true}, *groups["kiro"].CreditPrice)
+	assert.Equal(t, 1.0, groups["default"].Ratio)
+	assert.Nil(t, groups["default"].CreditPrice)
+	assert.NotContains(t, groups, "private")
+}
+
 func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalDataExport := common.DataExportEnabled

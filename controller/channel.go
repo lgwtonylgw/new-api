@@ -785,6 +785,27 @@ func AddChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	directoryID := addChannelRequest.Channel.DirectoryID
+	if directoryID != nil {
+		if *directoryID <= 0 {
+			common.ApiErrorT(c, "Invalid channel directory")
+			return
+		}
+		if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelWrite) {
+			c.JSON(http.StatusForbidden, gin.H{
+				"success": false,
+				"message": "No permission to perform this action",
+			})
+			return
+		}
+		scope := service.AccessTokenScopeOf(authz.ChannelWrite)
+		if c.GetInt("access_token_id") > 0 && !service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), scope) {
+			common.ApiErrorStatus(c, http.StatusForbidden,
+				common.NewMessage("The access token lacks the required permission: {{scope}}", map[string]any{"scope": scope}),
+				gin.H{"code": "ACCESS_TOKEN_SCOPE_DENIED"})
+			return
+		}
+	}
 
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()
 	keys := make([]string, 0)
@@ -847,10 +868,13 @@ func AddChannel(c *gin.Context) {
 		}
 		channels = append(channels, *localChannel)
 	}
-	err = model.BatchInsertChannels(channels)
+	err = model.BatchInsertChannels(channels, directoryID)
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if len(channels) > 0 {
+		model.ReloadAfterChannelChange()
 	}
 	createAudit := map[string]any{
 		"name":  addChannelRequest.Channel.Name,
@@ -859,6 +883,9 @@ func AddChannel(c *gin.Context) {
 	}
 	if baseURLFromPluginDefault {
 		createAudit["base_url_source"] = "plugin_default"
+	}
+	if directoryID != nil {
+		createAudit["directory_id"] = *directoryID
 	}
 	recordManageAudit(c, "channel.create", createAudit)
 	c.JSON(http.StatusOK, gin.H{

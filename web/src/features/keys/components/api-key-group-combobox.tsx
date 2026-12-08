@@ -34,13 +34,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import type { PricingCreditRange } from '@/features/pricing/types'
 import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
 import {
   AUTO_GROUP_FRAME_CLASS_NAME,
   AutoGroupFlowBorder,
-  GroupRatioBadge,
+  GroupPricingBadge,
 } from './auto-group-visuals'
 
 export type ApiKeyGroupOption = {
@@ -48,6 +49,7 @@ export type ApiKeyGroupOption = {
   label: string
   desc?: string
   ratio?: number | string
+  creditPrice?: PricingCreditRange
 }
 
 type ApiKeyGroupComboboxProps = {
@@ -129,8 +131,11 @@ export function ApiKeyGroupCombobox({
               </span>
             )}
           </span>
-          <span className='hidden sm:block'>
-            <GroupRatioBadge
+          <span
+            className={cn(!selectedOption?.creditPrice && 'hidden sm:block')}
+          >
+            <GroupPricingBadge
+              creditPrice={selectedOption?.creditPrice}
               ratio={selectedOption?.ratio}
               isAuto={isAutoSelected}
               shouldReduceMotion={shouldReduceMotion}
@@ -197,7 +202,8 @@ export function ApiKeyGroupCombobox({
                         </span>
                       )}
                     </span>
-                    <GroupRatioBadge
+                    <GroupPricingBadge
+                      creditPrice={option.creditPrice}
                       ratio={option.ratio}
                       isAuto={isAutoOption}
                       shouldReduceMotion={shouldReduceMotion}

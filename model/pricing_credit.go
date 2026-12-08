@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +15,21 @@ type PricingCreditRange struct {
 	MinUSD          float64 `json:"min_usd,omitempty"`
 	MaxUSD          float64 `json:"max_usd,omitempty"`
 	HasModelPricing bool    `json:"has_model_pricing,omitempty"`
+}
+
+// GetGroupCreditPrices uses all enabled routing abilities, including models
+// hidden from the model square.
+func GetGroupCreditPrices() map[string]PricingCreditRange {
+	return maps.Clone(getPricingSnapshot().creditPrices)
+}
+
+func (r PricingCreditRange) merge(other PricingCreditRange) PricingCreditRange {
+	if other.MinUSD > 0 && (r.MinUSD == 0 || other.MinUSD < r.MinUSD) {
+		r.MinUSD = other.MinUSD
+	}
+	r.MaxUSD = max(r.MaxUSD, other.MaxUSD)
+	r.HasModelPricing = r.HasModelPricing || other.HasModelPricing
+	return r
 }
 
 func (r PricingCreditRange) withChannelPrice(price float64, endpoints []constant.EndpointType) PricingCreditRange {
@@ -32,11 +48,7 @@ func (r PricingCreditRange) withChannelPrice(price float64, endpoints []constant
 	if !hasCreditEndpoint {
 		return r
 	}
-	if r.MinUSD == 0 || price < r.MinUSD {
-		r.MinUSD = price
-	}
-	r.MaxUSD = max(r.MaxUSD, price)
-	return r
+	return r.merge(PricingCreditRange{MinUSD: price, MaxUSD: price})
 }
 
 type channelCreditPricing struct {

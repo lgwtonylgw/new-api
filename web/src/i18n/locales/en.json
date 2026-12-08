@@ -7905,6 +7905,7 @@
     "{{price}} / credit": "{{price}} / credit",
     "Credit price": "Credit price",
     "Credit prices by group": "Credit prices by group",
+    "Mixed billing": "Mixed billing",
     "Some requests use model pricing": "Some requests use model pricing",
     "Requests without reported credits use model pricing.": "Requests without reported credits use model pricing."
   },

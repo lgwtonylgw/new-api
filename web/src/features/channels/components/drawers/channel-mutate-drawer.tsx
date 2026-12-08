@@ -154,6 +154,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../../constants'
+import { useChannelDirectories } from '../../hooks/use-channel-directories'
 import { useChannelKeyDisclosure } from '../../hooks/use-channel-key-disclosure'
 import {
   useChannelModelDiscovery,
@@ -206,6 +207,7 @@ import {
   nextTaskPluginBaseUrl,
 } from '../../lib/task-plugin-base-url'
 import type { Channel } from '../../types'
+import { ChannelDirectorySelect } from '../channel-directory-select'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelQuickOptions } from '../channel-quick-options'
 import { ChannelTypeLogo } from '../channel-type-badge'
@@ -452,6 +454,11 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
     ADMIN_PERMISSION_ACTIONS.OPERATE
   )
+  const canAssignDirectory = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.WRITE
+  )
   const canBindTaskPlugin = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.TASK_PLUGIN,
@@ -580,6 +587,10 @@ export function ChannelMutateDrawer({
     enabled: open && isEditing && Boolean(channelId),
     meta: { errorToast: false },
   })
+
+  const directories = useChannelDirectories(
+    open && !isEditing && !showProviderPicker && canAssignDirectory
+  )
 
   // Fetch available groups
   const { data: groupsData, isLoading: isLoadingGroups } = useQuery({
@@ -2639,6 +2650,34 @@ export function ChannelMutateDrawer({
             )}
           />
         </div>
+
+        {!isEditing && canAssignDirectory && (
+          <FormField
+            control={form.control}
+            name='directory_id'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Channel directory')}</FormLabel>
+                <FormControl>
+                  <ChannelDirectorySelect
+                    directories={directories.data}
+                    value={field.value}
+                    onSelectDirectory={field.onChange}
+                    onBlur={field.onBlur}
+                    ref={field.ref}
+                    disabled={isSubmitting}
+                  />
+                </FormControl>
+                {directories.isError && (
+                  <FormDescription role='alert' className='text-destructive'>
+                    {t('Could not load channel directories')}
+                  </FormDescription>
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
 
         {!isEditing && (
           <FormField

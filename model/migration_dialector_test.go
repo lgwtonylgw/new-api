@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,16 @@ type migrationDecimalV3 struct {
 	Price float64 `gorm:"type:decimal(12,6);not null;default:1.25"`
 }
 
+type migrationChannelWithShortGroup struct {
+	Channel `gorm:"embedded"`
+	Group   string `gorm:"type:varchar(64);default:'default'"`
+}
+
+type migrationChannelWithLegacyGroup struct {
+	Channel `gorm:"embedded"`
+	Group   string `gorm:"type:varchar(255);default:'default'"`
+}
+
 func TestMigrationSchemaStability(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -83,6 +94,53 @@ func TestMigrationSchemaStability(t *testing.T) {
 			t.Cleanup(func() { _ = sqlDB.Close() })
 			recorder := &migrationSQLRecorder{}
 			db = db.Session(&gorm.Session{Logger: recorder})
+
+			t.Run("channel_group_list", func(t *testing.T) {
+				const table = "migration_channel_groups"
+				channelDB := db.Table(table).Session(&gorm.Session{})
+				groups := []string{"ChatGPT-ProMax【企业】", "ChatGPT-Ultra【8倍速】", "ChatGPT-Pro【企业】", "ChatGPT-Pro 主力分组"}
+				for i := range 10 {
+					groups = append(groups, fmt.Sprintf("additional-provider-group-%02d", i+1))
+				}
+				for _, setup := range []struct {
+					name   string
+					legacy any
+				}{
+					{name: "fresh"},
+					{name: "upgrade_from_64", legacy: &migrationChannelWithShortGroup{}},
+					{name: "upgrade_from_255", legacy: &migrationChannelWithLegacyGroup{}},
+				} {
+					t.Run(setup.name, func(t *testing.T) {
+						t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(table)) })
+						row := Channel{Name: "relay", Key: "existing-key", Models: "gpt-test"}
+						if setup.legacy != nil {
+							require.NoError(t, channelDB.AutoMigrate(setup.legacy))
+							require.NoError(t, channelDB.Create(&row).Error)
+						}
+						require.NoError(t, migrateChannelGroupList(channelDB))
+						require.NoError(t, channelDB.AutoMigrate(&Channel{}))
+						recorder.reset()
+						require.NoError(t, migrateChannelGroupList(channelDB))
+						require.NoError(t, channelDB.AutoMigrate(&Channel{}))
+						assert.Empty(t, recorder.schemaMutations())
+						if setup.legacy == nil {
+							require.NoError(t, channelDB.Create(&row).Error)
+						}
+
+						var saved Channel
+						require.NoError(t, channelDB.First(&saved, row.Id).Error)
+						assert.Equal(t, "default", saved.Group)
+						assert.Equal(t, row.Key, saved.Key)
+						assert.Equal(t, row.Models, saved.Models)
+						require.NoError(t, channelDB.Model(&saved).Update("group", strings.Join(groups, ",")).Error)
+						require.NoError(t, channelDB.First(&saved, row.Id).Error)
+						assert.Equal(t, groups, saved.GetGroups())
+						assert.True(t, channelDB.Migrator().HasIndex(&Channel{}, "Name"))
+						assert.True(t, channelDB.Migrator().HasIndex(&Channel{}, "Tag"))
+						assert.True(t, channelDB.Migrator().HasIndex(&Channel{}, "DirectoryID"))
+					})
+				}
+			})
 
 			t.Run("identity_and_indexes", func(t *testing.T) {
 				const table = "migration_identity_test"

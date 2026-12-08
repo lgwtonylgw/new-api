@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -60,12 +61,19 @@ type PricingVendor struct {
 	Icon        string `json:"icon,omitempty"`
 }
 
+// A pricing snapshot is read-only once published. Requests can keep using it
+// while a refresh builds and publishes the next version.
+type pricingSnapshot struct {
+	models       []Pricing
+	vendors      []PricingVendor
+	endpoints    map[string]common.EndpointInfo
+	creditPrices map[string]PricingCreditRange
+	updatedAt    time.Time
+}
+
 var (
-	pricingMap           []Pricing
-	vendorsList          []PricingVendor
-	supportedEndpointMap map[string]common.EndpointInfo
-	lastGetPricingTime   time.Time
-	updatePricingLock    sync.Mutex
+	cachedPricing     atomic.Pointer[pricingSnapshot]
+	updatePricingLock sync.Mutex
 
 	// 缓存映射：模型名 -> 启用分组 / 计费类型
 	modelEnableGroups     = make(map[string][]string)
@@ -79,36 +87,43 @@ var (
 	modelSupportEndpointsLock      = sync.RWMutex{}
 )
 
-func GetPricing() []Pricing {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		updatePricingLock.Lock()
-		defer updatePricingLock.Unlock()
-		// Double check after acquiring the lock
-		if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-			modelSupportEndpointsLock.Lock()
-			defer modelSupportEndpointsLock.Unlock()
-			updatePricing()
-		}
+func getPricingSnapshot() pricingSnapshot {
+	if snapshot := cachedPricing.Load(); snapshot != nil && time.Since(snapshot.updatedAt) <= time.Minute {
+		return *snapshot
 	}
-	return pricingMap
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
+	snapshot := cachedPricing.Load()
+	if snapshot == nil || time.Since(snapshot.updatedAt) > time.Minute {
+		refreshPricingLocked()
+		snapshot = cachedPricing.Load()
+	}
+	if snapshot == nil {
+		return pricingSnapshot{}
+	}
+	return *snapshot
+}
+
+func GetPricing() []Pricing {
+	return getPricingSnapshot().models
+}
+
+// GetPricingCatalog returns read-only data from the same cache version.
+func GetPricingCatalog() ([]Pricing, []PricingVendor, map[string]common.EndpointInfo) {
+	snapshot := getPricingSnapshot()
+	return snapshot.models, snapshot.vendors, snapshot.endpoints
 }
 
 func InvalidatePricingCache() {
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
 
-	pricingMap = nil
-	vendorsList = nil
-	lastGetPricingTime = time.Time{}
+	cachedPricing.Store(nil)
 }
 
 // GetVendors 返回当前定价接口使用到的供应商信息
 func GetVendors() []PricingVendor {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		// 保证先刷新一次
-		GetPricing()
-	}
-	return vendorsList
+	return getPricingSnapshot().vendors
 }
 
 func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
@@ -284,7 +299,7 @@ func updatePricing() {
 	initDefaultVendorMapping(metaMap, vendorMap, enableAbilities)
 
 	// 构建对前端友好的供应商列表
-	vendorsList = make([]PricingVendor, 0, len(vendorMap))
+	vendorsList := make([]PricingVendor, 0, len(vendorMap))
 	for _, v := range vendorMap {
 		vendorsList = append(vendorsList, PricingVendor{
 			ID:          v.Id,
@@ -407,7 +422,7 @@ func updatePricing() {
 	}
 
 	// 构建全局 supportedEndpointMap（默认 + 自定义覆盖）
-	supportedEndpointMap = make(map[string]common.EndpointInfo)
+	supportedEndpointMap := make(map[string]common.EndpointInfo)
 	// 1. 默认端点
 	for _, endpoints := range modelSupportEndpointTypes {
 		for _, et := range endpoints {
@@ -445,7 +460,8 @@ func updatePricing() {
 		}
 	}
 
-	pricingMap = make([]Pricing, 0)
+	pricingMap := make([]Pricing, 0, len(modelGroupsMap))
+	groupPrices := make(map[string]PricingCreditRange)
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			ModelName:              model,
@@ -455,12 +471,14 @@ func updatePricing() {
 		declaredEndpoints := customEndpointTypes[model]
 		embeddingOnly := slices.Contains(declaredEndpoints, constant.EndpointTypeEmbeddings) &&
 			!slices.ContainsFunc(declaredEndpoints, isCreditPricingEndpoint)
-		if !embeddingOnly {
-			for _, price := range modelCreditPrices[model] {
-				if price.MinUSD > 0 {
-					pricing.UpstreamCreditPrices = modelCreditPrices[model]
-					break
-				}
+		modelPrices := modelCreditPrices[model]
+		for group, price := range modelPrices {
+			if embeddingOnly {
+				price = PricingCreditRange{HasModelPricing: true}
+			}
+			groupPrices[group] = groupPrices[group].merge(price)
+			if price.MinUSD > 0 {
+				pricing.UpstreamCreditPrices = modelPrices
 			}
 		}
 
@@ -575,10 +593,11 @@ func updatePricing() {
 	}
 	modelEnableGroupsLock.Unlock()
 
-	lastGetPricingTime = time.Now()
-}
-
-// GetSupportedEndpointMap 返回全局端点到路径的映射
-func GetSupportedEndpointMap() map[string]common.EndpointInfo {
-	return supportedEndpointMap
+	cachedPricing.Store(&pricingSnapshot{
+		models:       pricingMap,
+		vendors:      vendorsList,
+		endpoints:    supportedEndpointMap,
+		creditPrices: groupPrices,
+		updatedAt:    time.Now(),
+	})
 }

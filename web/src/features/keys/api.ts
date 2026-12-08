@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { api } from '@/lib/api'
+import { queryOptions } from '@tanstack/react-query'
+
+import { api, getUserGroups } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   ApiKey,
@@ -31,6 +34,13 @@ import type {
 // ============================================================================
 // API Key Management
 // ============================================================================
+
+export const apiKeyGroupPricingQueryOptions = queryOptions({
+  queryKey: ['user-groups', 'credit-prices'],
+  queryFn: async () =>
+    requireServerSuccess(await getUserGroups({ includeCreditPrices: true })),
+  staleTime: 0,
+})
 
 // Get paginated API keys list
 export async function getApiKeys(

@@ -20,6 +20,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const channelGroupListSize = 2048
+
 type Channel struct {
 	Id                 int     `json:"id"`
 	Type               int     `json:"type" gorm:"default:0"`
@@ -37,7 +39,7 @@ type Channel struct {
 	Balance            float64 `json:"balance"` // in USD
 	BalanceUpdatedTime int64   `json:"balance_updated_time" gorm:"bigint"`
 	Models             string  `json:"models"`
-	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	Group              string  `json:"group" gorm:"type:varchar(2048);default:'default'"`
 	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
 	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
@@ -460,33 +462,37 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	return channel, nil
 }
 
-func BatchInsertChannels(channels []Channel) error {
+func BatchInsertChannels(channels []Channel, directoryID *int) error {
 	if len(channels) == 0 {
 		return nil
 	}
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	for _, chunk := range lo.Chunk(channels, 50) {
-		if err := tx.Create(&chunk).Error; err != nil {
-			tx.Rollback()
-			return err
-		}
-		for _, channel_ := range chunk {
-			if err := channel_.AddAbilities(tx); err != nil {
-				tx.Rollback()
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if directoryID != nil {
+			if err := lockChannelDirectory(tx, *directoryID); err != nil {
 				return err
 			}
 		}
-	}
-	return tx.Commit().Error
+		for _, chunk := range lo.Chunk(channels, 50) {
+			if err := tx.Create(&chunk).Error; err != nil {
+				return err
+			}
+			if directoryID != nil {
+				ids := make([]int, len(chunk))
+				for i := range chunk {
+					ids[i] = chunk[i].Id
+				}
+				if err := setChannelDirectory(tx, ids, directoryID); err != nil {
+					return err
+				}
+			}
+			for i := range chunk {
+				if err := chunk[i].AddAbilities(tx); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func BatchDeleteChannels(ids []int) (int64, error) {

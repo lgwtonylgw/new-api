@@ -7796,6 +7796,7 @@
     "{{price}} / credit": "{{price}} / クレジット",
     "Credit price": "クレジット単価",
     "Credit prices by group": "グループ別のクレジット単価",
+    "Mixed billing": "混合課金",
     "Some requests use model pricing": "一部のリクエストにはモデル料金が適用されます",
     "Requests without reported credits use model pricing.": "クレジット数が報告されない場合はモデル料金が適用されます。"
   },

@@ -7796,6 +7796,7 @@
     "{{price}} / credit": "{{price}}/積分",
     "Credit price": "積分價",
     "Credit prices by group": "分組積分價",
+    "Mixed billing": "混合計費",
     "Some requests use model pricing": "部分請求依模型定價結算",
     "Requests without reported credits use model pricing.": "上游未回傳積分時，依模型定價結算。"
   },

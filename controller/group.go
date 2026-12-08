@@ -44,6 +44,13 @@ func GetUserGroups(c *gin.Context) {
 			"desc":  setting.GetUsableGroupDescription("auto"),
 		}
 	}
+	if c.Query("include_credit_prices") == "true" {
+		for group, price := range model.GetGroupCreditPrices() {
+			if info, visible := usableGroups[group]; visible && group != "auto" && price.MinUSD > 0 {
+				info["credit_price"] = price
+			}
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

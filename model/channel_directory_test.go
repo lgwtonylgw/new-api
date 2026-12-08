@@ -139,6 +139,26 @@ func TestChannelDirectoryDatabaseMatrix(t *testing.T) {
 			directories, err := ListChannelDirectories()
 			require.NoError(t, err)
 			assert.Equal(t, []ChannelDirectory{*otherDir}, directories)
+
+			batch := []Channel{
+				{Name: "batch channel A", Key: "fixture-a", Group: "default", Models: "batch-model"},
+				{Name: "batch channel B", Key: "fixture-b", Group: "default", Models: "batch-model"},
+			}
+			require.ErrorIs(t, BatchInsertChannels(batch, &directory.Id), ErrChannelDirectoryMissing)
+			var rejectedCount int64
+			require.NoError(t, db.Model(&Channel{}).Where("name IN ?", []string{batch[0].Name, batch[1].Name}).Count(&rejectedCount).Error)
+			assert.Zero(t, rejectedCount)
+			require.NoError(t, BatchInsertChannels(batch, &otherDir.Id))
+			var assigned []Channel
+			require.NoError(t, ApplyChannelDirectoryFilter(db.Model(&Channel{}), &otherDir.Id).Order("id").Find(&assigned).Error)
+			require.Len(t, assigned, 2)
+			assert.Equal(t, batch[0].Name, assigned[0].Name)
+			assert.Equal(t, batch[1].Name, assigned[1].Name)
+			var batchAbilities []Ability
+			require.NoError(t, db.Where("model = ?", "batch-model").Order("channel_id").Find(&batchAbilities).Error)
+			require.Len(t, batchAbilities, 2)
+			assert.Equal(t, assigned[0].Id, batchAbilities[0].ChannelId)
+			assert.Equal(t, assigned[1].Id, batchAbilities[1].ChannelId)
 		})
 	}
 }

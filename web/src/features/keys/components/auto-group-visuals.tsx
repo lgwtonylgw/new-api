@@ -20,6 +20,12 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { GroupBadge, GroupMultiplierBadge } from '@/components/group-badge'
+import {
+  formatCreditRange,
+  hasCreditPrice,
+} from '@/features/pricing/lib/credit-price'
+import type { PricingCreditRange } from '@/features/pricing/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 export type GroupRatio = number | string | null | undefined
@@ -71,14 +77,42 @@ export function AutoGroupFrame(props: AutoGroupFrameProps) {
   )
 }
 
-type GroupRatioBadgeProps = {
+type GroupPricingBadgeProps = {
+  creditPrice?: PricingCreditRange
   isAuto?: boolean
-  ratio: GroupRatio
+  ratio?: GroupRatio
   shouldReduceMotion?: boolean
 }
 
-export function GroupRatioBadge(props: GroupRatioBadgeProps) {
-  const { t } = useTranslation()
+export function GroupPricingBadge(props: GroupPricingBadgeProps) {
+  const { t, i18n } = useTranslation()
+
+  if (hasCreditPrice(props.creditPrice)) {
+    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    const label = t('{{price}} / credit', {
+      price: formatCreditRange(props.creditPrice, locale),
+    })
+    const note = props.creditPrice.has_model_pricing
+      ? t('Some requests use model pricing')
+      : t('Requests without reported credits use model pricing.')
+
+    return (
+      <span
+        className='inline-flex min-w-0 flex-col items-end gap-0.5'
+        title={note}
+      >
+        <GroupMultiplierBadge
+          label={label}
+          className='h-auto min-h-5 max-w-full text-end leading-tight whitespace-normal'
+        />
+        {props.creditPrice.has_model_pricing && (
+          <span className='text-muted-foreground text-end text-xs leading-tight whitespace-normal'>
+            {t('Mixed billing')}
+          </span>
+        )}
+      </span>
+    )
+  }
 
   if (props.ratio === undefined || props.ratio === null || props.ratio === '') {
     return null

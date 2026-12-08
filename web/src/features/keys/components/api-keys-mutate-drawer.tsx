@@ -64,7 +64,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
-import { getUserModels, getUserGroups } from '@/lib/api'
+import { getUserModels } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
@@ -74,6 +74,7 @@ import {
 import { cn } from '@/lib/utils'
 
 import {
+  apiKeyGroupPricingQueryOptions,
   createApiKey,
   updateApiKey,
   getApiKey,
@@ -132,10 +133,8 @@ export function ApiKeysMutateDrawer({
     isFetched: groupsFetched,
     isFetching: groupsFetching,
   } = useQuery({
-    queryKey: ['user-groups'],
-    queryFn: async () => requireServerSuccess(await getUserGroups()),
+    ...apiKeyGroupPricingQueryOptions,
     enabled: open,
-    staleTime: 0,
   })
 
   const {
@@ -169,6 +168,7 @@ export function ApiKeysMutateDrawer({
         label: key,
         desc: info.desc ? translateServerText(t, info.desc) : key,
         ratio: info.ratio,
+        creditPrice: info.credit_price,
       })),
     [groupsData, t]
   )

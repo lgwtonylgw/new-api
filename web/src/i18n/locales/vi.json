@@ -7796,6 +7796,7 @@
     "{{price}} / credit": "{{price}} / tín dụng",
     "Credit price": "Giá mỗi tín dụng",
     "Credit prices by group": "Giá tín dụng theo nhóm",
+    "Mixed billing": "Tính phí kết hợp",
     "Some requests use model pricing": "Một số yêu cầu áp dụng giá của mô hình",
     "Requests without reported credits use model pricing.": "Yêu cầu không báo số tín dụng sẽ áp dụng giá của mô hình."
   },

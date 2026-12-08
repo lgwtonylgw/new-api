@@ -26,13 +26,16 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { hasCreditPrice } from '@/features/pricing/lib/credit-price'
+import type { PricingCreditRange } from '@/features/pricing/types'
 import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
-import { GroupRatioBadge, type GroupRatio } from './auto-group-visuals'
+import { GroupPricingBadge, type GroupRatio } from './auto-group-visuals'
 
 type ApiKeyGroupCellProps = {
   crossGroupRetry: boolean
+  creditPrice?: PricingCreditRange
   group: string
   ratio?: GroupRatio
   shouldReduceMotion: boolean
@@ -44,8 +47,11 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
 
   const group = props.group?.trim() || ''
   if (group !== 'auto') {
+    const creditPriced = hasCreditPrice(props.creditPrice)
     const ratio =
-      group && typeof props.ratio === 'number' ? props.ratio : undefined
+      !creditPriced && group && typeof props.ratio === 'number'
+        ? props.ratio
+        : undefined
     return (
       <TruncatedCell
         className={isMobile ? 'w-full' : 'max-w-50'}
@@ -53,14 +59,27 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
         tooltipContent={group || t('Follow user group')}
         tooltipClassName='break-all'
       >
-        <GroupBadge
-          group={group}
-          ratio={ratio}
-          ratioLabel={group ? undefined : t('Inherited')}
-          type='text'
-          className='px-0'
-          containerClassName={cn('gap-3', isMobile && 'w-full justify-between')}
-        />
+        <span
+          className={cn(
+            'flex min-w-0 items-center gap-2',
+            isMobile && 'justify-between'
+          )}
+        >
+          <GroupBadge
+            group={group}
+            ratio={ratio}
+            ratioLabel={group ? undefined : t('Inherited')}
+            type='text'
+            className='px-0'
+            containerClassName={cn(
+              'gap-3',
+              isMobile && 'w-full justify-between'
+            )}
+          />
+          {creditPriced && (
+            <GroupPricingBadge creditPrice={props.creditPrice} />
+          )}
+        </span>
       </TruncatedCell>
     )
   }
@@ -85,7 +104,7 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
           copyable={false}
           className='px-0'
         />
-        <GroupRatioBadge
+        <GroupPricingBadge
           ratio={props.ratio}
           isAuto
           shouldReduceMotion={props.shouldReduceMotion}

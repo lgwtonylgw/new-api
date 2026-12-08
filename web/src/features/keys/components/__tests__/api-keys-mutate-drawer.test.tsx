@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, test } from 'vitest'
 
 const { createInstance } = await import('i18next')
@@ -47,6 +53,16 @@ const originalGet = apiClient.get
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
 
+const groupFixture = {
+  auto: { desc: 'Automatic routing', ratio: 'auto' },
+  default: { desc: 'Standard access', ratio: 1 },
+  vip: {
+    desc: 'Priority access',
+    ratio: 2,
+    credit_price: { min_usd: 0.14, max_usd: 0.14, has_model_pricing: true },
+  },
+}
+
 function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   apiClient.get = async (url) => {
     switch (url) {
@@ -58,11 +74,7 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
         return {
           data: {
             success: true,
-            data: {
-              auto: { desc: 'Automatic routing', ratio: 'auto' },
-              default: { desc: 'Standard access', ratio: 1 },
-              vip: { desc: 'Priority access', ratio: 2 },
-            },
+            data: groupFixture,
           },
         }
       case '/api/token/auto-groups':
@@ -100,14 +112,10 @@ async function renderCreateDrawer(): Promise<void> {
     { updatedAt: freshAt }
   )
   queryClient.setQueryData(
-    ['user-groups'],
+    ['user-groups', 'credit-prices'],
     {
       success: true,
-      data: {
-        auto: { desc: 'Automatic routing', ratio: 'auto' },
-        default: { desc: 'Standard access', ratio: 1 },
-        vip: { desc: 'Priority access', ratio: 2 },
-      },
+      data: groupFixture,
     },
     { updatedAt: freshAt }
   )
@@ -276,5 +284,31 @@ describe('API keys mutate drawer Auto group integration', () => {
     fireEvent.click(findButton('Save changes', true))
     await waitFor(() => expect(createdPayloads).toHaveLength(1))
     expect(createdPayloads[0]?.auto_groups).toEqual(['vip'])
+  })
+})
+
+describe('API key group pricing', () => {
+  test('shows per-credit pricing for a selected credit group and the ratio for a standard group', async () => {
+    installApiFixtures([])
+    await renderCreateDrawer()
+
+    const trigger = getControlByLabel('Group')
+    fireEvent.click(trigger)
+    const creditOption = await screen.findByRole('option', {
+      name: /Priority access/,
+    })
+    expect(within(creditOption).getByText('$0.14 / credit')).toBeVisible()
+    expect(within(creditOption).getByText('Mixed billing')).toBeVisible()
+    expect(within(creditOption).queryByText('2x')).not.toBeInTheDocument()
+    expect(
+      within(screen.getByRole('option', { name: /Standard access/ })).getByText(
+        '1x'
+      )
+    ).toBeVisible()
+
+    fireEvent.click(creditOption)
+    expect(within(trigger).getByText('$0.14 / credit')).toBeVisible()
+    expect(within(trigger).getByText('Mixed billing')).toBeVisible()
+    expect(within(trigger).queryByText('2x')).not.toBeInTheDocument()
   })
 })

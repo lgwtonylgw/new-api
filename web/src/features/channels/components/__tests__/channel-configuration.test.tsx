@@ -168,6 +168,9 @@ beforeEach(() => {
     if (url === '/api/channel/models') {
       return { data: { success: true, data: [{ id: 'custom-model' }] } }
     }
+    if (url === '/api/channel/directories') {
+      return { data: { success: true, data: [{ id: 7, name: 'SuperGPT' }] } }
+    }
     if (url === '/api/channel/default_base_urls') {
       return {
         data: {
@@ -420,6 +423,35 @@ test('model mapping help supports keyboard activation and wraps long model names
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('creating a channel sends the selected directory in the create request', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+
+  await user.click(await screen.findByRole('option', { name: /Video A/ }))
+  const directory = screen.getByRole('combobox', { name: 'Channel directory' })
+  expect(directory).toHaveTextContent('Unfiled channels')
+  await user.click(directory)
+  await user.click(await screen.findByRole('option', { name: 'SuperGPT' }))
+  expect(directory).toHaveTextContent('SuperGPT')
+  fireEvent.change(screen.getByLabelText('API Key *'), {
+    target: { value: 'channel-fixture-key' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/channel',
+      expect.objectContaining({
+        channel: expect.objectContaining({ directory_id: 7 }),
+      }),
+      expect.anything()
+    )
+  )
+})
+
 test('selecting a plugin opens a prefilled channel and creates its explicit binding', async () => {
   const post = vi
     .spyOn(api, 'post')
@@ -447,6 +479,7 @@ test('selecting a plugin opens a prefilled channel and creates its explicit bind
   await waitFor(() => expect(post).toHaveBeenCalled())
   const [url, payload] = post.mock.calls[0]
   expect(url).toBe('/api/channel')
+  expect(payload).not.toHaveProperty('channel.directory_id', expect.any(Number))
   expect(payload).toMatchObject({
     mode: 'single',
     channel: {

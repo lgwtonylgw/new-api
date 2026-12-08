@@ -43,6 +43,7 @@ import { I18nextProvider } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type { PricingCreditRange } from '@/features/pricing/types'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import {
@@ -303,15 +304,31 @@ function KeysPage() {
   )
 }
 
-async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
+async function renderKeysPage(
+  status = 1,
+  overrides: Partial<ApiKey> = {},
+  creditPrice?: PricingCreditRange
+) {
   let currentKey = { ...key, status, ...overrides }
-  vi.mocked(api.get).mockImplementation(async (url) => {
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
     if (url.startsWith('/api/token/')) {
       return {
         data: { success: true, data: { items: [currentKey], total: 1 } },
       }
     }
-    return { data: { success: true, data: { default: { ratio: 1 } } } }
+    return {
+      data: {
+        success: true,
+        data: {
+          default: {
+            ratio: 1,
+            credit_price: config?.params?.include_credit_prices
+              ? creditPrice
+              : undefined,
+          },
+        },
+      },
+    }
   })
   const post = vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: { key: 'fake-key-for-test-only' } },
@@ -348,6 +365,23 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   await screen.findByText(currentKey.name)
   return { post, put }
 }
+
+it('shows the credit price and mixed billing in the saved key group cell', async () => {
+  await renderKeysPage(
+    1,
+    {},
+    {
+      min_usd: 0.14,
+      max_usd: 0.14,
+      has_model_pricing: true,
+    }
+  )
+  const price = await screen.findByText('$0.14 / credit')
+  const groupCell = price.closest('td')
+  expect(groupCell).toHaveTextContent('default')
+  expect(groupCell).toHaveTextContent('Mixed billing')
+  expect(groupCell).not.toHaveTextContent('1x')
+})
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
   await renderKeysPage()

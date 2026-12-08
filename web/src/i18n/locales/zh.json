@@ -7901,6 +7901,7 @@
     "{{price}} / credit": "{{price}}/积分",
     "Credit price": "积分价",
     "Credit prices by group": "分组积分价",
+    "Mixed billing": "混合计费",
     "Some requests use model pricing": "部分请求按模型定价结算",
     "Requests without reported credits use model pricing.": "上游未返回积分时，按模型定价结算。"
   },

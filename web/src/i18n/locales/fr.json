@@ -7796,6 +7796,7 @@
     "{{price}} / credit": "{{price}} / crédit",
     "Credit price": "Prix par crédit",
     "Credit prices by group": "Prix par crédit et par groupe",
+    "Mixed billing": "Tarification mixte",
     "Some requests use model pricing": "Certaines requêtes sont facturées au tarif du modèle",
     "Requests without reported credits use model pricing.": "Le prix du modèle s’applique si aucun crédit n’est déclaré."
   },

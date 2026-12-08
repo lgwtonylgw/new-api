@@ -335,6 +335,9 @@ func migrateDB() error {
 	if err := migrateTokenModelLimitsToText(); err != nil {
 		return err
 	}
+	if err := migrateChannelGroupList(DB); err != nil {
+		return fmt.Errorf("widen channel group list: %w", err)
+	}
 	if err := migrateOptionPrimaryKey(DB); err != nil {
 		common.SysError(common.LogText("failed to migrate options primary key: %s", err.Error()))
 	}
@@ -586,6 +589,32 @@ PRIMARY KEY (` + "`id`" + `)
 		if err := DB.Exec("ALTER TABLE `" + tableName + "` ADD COLUMN " + col.DDL).Error; err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func migrateChannelGroupList(db *gorm.DB) error {
+	// SQLite does not enforce VARCHAR length. MySQL and PostgreSQL need the
+	// column widened before the gateway can save a longer group list.
+	if db.Dialector.Name() == "sqlite" {
+		return nil
+	}
+	migrator := db.Migrator()
+	if !migrator.HasTable(&Channel{}) {
+		return nil
+	}
+	columns, err := migrator.ColumnTypes(&Channel{})
+	if err != nil {
+		return err
+	}
+	for _, column := range columns {
+		if column.Name() != "group" || !strings.EqualFold(column.DatabaseTypeName(), "varchar") {
+			continue
+		}
+		if length, ok := column.Length(); ok && length > 0 && length < channelGroupListSize {
+			return migrator.AlterColumn(&Channel{}, "Group")
+		}
+		break
 	}
 	return nil
 }

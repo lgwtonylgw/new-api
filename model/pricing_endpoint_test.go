@@ -114,6 +114,56 @@ func pricingEndpointTypesFromPricing(pricings []Pricing) map[string][]constant.E
 	return byModel
 }
 
+func TestPricingCatalogRefreshPreservesPublishedData(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	const (
+		modelName   = "catalog-snapshot-model"
+		endpoint    = "catalog-snapshot-endpoint"
+		initialPath = "/v1/catalog/original"
+		nextPath    = "/v1/catalog/updated"
+	)
+	vendor := Vendor{Name: "Original vendor"}
+	require.NoError(t, DB.Create(&vendor).Error)
+	meta := Model{
+		ModelName: modelName, VendorID: vendor.Id, Status: 1,
+		Endpoints: fmt.Sprintf("{%q:%q}", endpoint, initialPath),
+	}
+	require.NoError(t, DB.Create(&meta).Error)
+	channel := Channel{
+		Name: "catalog-snapshot-channel", Key: "fixture-key", Group: "default", Models: modelName,
+		Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled,
+		OtherSettings: `{"upstream_credit_price_usd":0.14}`,
+	}
+	require.NoError(t, channel.Insert())
+	prices, vendors, endpoints := GetPricingCatalog()
+	assert.Equal(t, initialPath, endpoints[endpoint].Path)
+	require.NotEmpty(t, vendors)
+	assert.Equal(t, 0.14, GetGroupCreditPrices()["default"].MinUSD)
+
+	require.NoError(t, DB.Model(&meta).Update("endpoints", fmt.Sprintf("{%q:%q}", endpoint, nextPath)).Error)
+	require.NoError(t, DB.Model(&vendor).Update("name", "Updated vendor").Error)
+	require.NoError(t, DB.Model(&channel).Update("settings", `{"upstream_credit_price_usd":0.18}`).Error)
+	refreshed := make(chan map[string]PricingCreditRange, 1)
+	go func() {
+		InvalidatePricingCache()
+		refreshed <- GetGroupCreditPrices()
+	}()
+	duringPrices, _, duringEndpoints := GetPricingCatalog()
+	assert.Equal(t, 0.18, (<-refreshed)["default"].MinUSD)
+	creditByPath := map[string]float64{initialPath: 0.14, nextPath: 0.18}
+	duringPath := duringEndpoints[endpoint].Path
+	assert.Contains(t, creditByPath, duringPath)
+	assert.Equal(t, creditByPath[duringPath], pricingByModel(duringPrices)[modelName].UpstreamCreditPrices["default"].MinUSD)
+
+	nextPrices, nextVendors, nextEndpoints := GetPricingCatalog()
+	assert.Equal(t, nextPath, nextEndpoints[endpoint].Path)
+	assert.Equal(t, initialPath, endpoints[endpoint].Path)
+	assert.Contains(t, vendors, PricingVendor{ID: vendor.Id, Name: "Original vendor"})
+	assert.Contains(t, nextVendors, PricingVendor{ID: vendor.Id, Name: "Updated vendor"})
+	assert.Equal(t, 0.14, pricingByModel(prices)[modelName].UpstreamCreditPrices["default"].MinUSD)
+	assert.Equal(t, 0.18, pricingByModel(nextPrices)[modelName].UpstreamCreditPrices["default"].MinUSD)
+}
+
 func TestPricingAdvancedCustomUsesConfiguredEndpointTypes(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 

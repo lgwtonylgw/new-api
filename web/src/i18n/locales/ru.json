@@ -7796,6 +7796,7 @@
     "{{price}} / credit": "{{price}} за кредит",
     "Credit price": "Цена за кредит",
     "Credit prices by group": "Цены за кредит по группам",
+    "Mixed billing": "Смешанная тарификация",
     "Some requests use model pricing": "Некоторые запросы тарифицируются по цене модели",
     "Requests without reported credits use model pricing.": "Если число кредитов не указано, применяется цена модели."
   },

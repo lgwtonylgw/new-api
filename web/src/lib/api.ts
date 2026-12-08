@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { PricingCreditRange } from '@/features/pricing/types'
 import { api } from '@/lib/http-client'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -57,12 +58,21 @@ export async function getUserModels(): Promise<{
   return res.data
 }
 
-export async function getUserGroups(): Promise<{
+export async function getUserGroups(options?: {
+  includeCreditPrices?: boolean
+}): Promise<{
   success: boolean
   message?: string
-  data?: Record<string, { desc: string; ratio: number | string }>
+  data?: Record<
+    string,
+    { desc: string; ratio: number | string; credit_price?: PricingCreditRange }
+  >
 }> {
-  const res = await api.get('/api/user/self/groups')
+  const res = options?.includeCreditPrices
+    ? await api.get('/api/user/self/groups', {
+        params: { include_credit_prices: true },
+      })
+    : await api.get('/api/user/self/groups')
   return res.data
 }
 

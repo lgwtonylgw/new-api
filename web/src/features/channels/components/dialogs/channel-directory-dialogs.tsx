@@ -26,13 +26,6 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -46,6 +39,7 @@ import {
 } from '../../hooks/use-channel-directories'
 import { channelsQueryKeys } from '../../lib'
 import type { ChannelDirectory } from '../../types'
+import { ChannelDirectorySelect } from '../channel-directory-select'
 
 export function ChannelDirectoryManager(props: {
   onClose: () => void
@@ -203,9 +197,9 @@ export function MoveChannelsDirectoryDialog(props: {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const directories = useChannelDirectories()
-  const [target, setTarget] = useState(props.initialDirectoryId ?? 0)
+  const [target, setTarget] = useState(props.initialDirectoryId ?? null)
   const move = useMutation({
-    mutationFn: () => moveChannelsToDirectory(props.ids, target),
+    mutationFn: () => moveChannelsToDirectory(props.ids, target ?? 0),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: channelsQueryKeys.all })
       props.onMoved?.()
@@ -215,7 +209,7 @@ export function MoveChannelsDirectoryDialog(props: {
       handleServerError(error, t('Could not move selected channels')),
   })
   const targetValid =
-    target === 0 || directories.data?.some((item) => item.id === target)
+    target == null || directories.data?.some((item) => item.id === target)
 
   return (
     <Dialog
@@ -249,29 +243,13 @@ export function MoveChannelsDirectoryDialog(props: {
         <Label htmlFor='channel-directory-destination'>
           {t('Channel directory')}
         </Label>
-        <Select
-          value={String(target)}
+        <ChannelDirectorySelect
+          id='channel-directory-destination'
+          directories={directories.data}
+          value={target}
           disabled={move.isPending}
-          onValueChange={(value) => {
-            if (value != null) setTarget(Number(value))
-          }}
-        >
-          <SelectTrigger id='channel-directory-destination' className='w-full'>
-            <SelectValue>
-              {target === 0
-                ? t('Unfiled channels')
-                : directories.data?.find((item) => item.id === target)?.name}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value='0'>{t('Unfiled channels')}</SelectItem>
-            {directories.data?.map((item) => (
-              <SelectItem key={item.id} value={String(item.id)}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onSelectDirectory={setTarget}
+        />
         {directories.isError && (
           <p role='alert' className='text-destructive text-sm'>
             {t('Could not load channel directories')}

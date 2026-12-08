@@ -7,6 +7,10 @@ func RefreshPricing() {
 	updatePricingLock.Lock()
 	defer updatePricingLock.Unlock()
 
+	refreshPricingLocked()
+}
+
+func refreshPricingLocked() {
 	modelSupportEndpointsLock.Lock()
 	defer modelSupportEndpointsLock.Unlock()
 

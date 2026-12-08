@@ -22,10 +22,11 @@ import { getChannelDirectories } from '../api'
 
 export const channelDirectoriesQueryKey = ['channels', 'directories'] as const
 
-export function useChannelDirectories() {
+export function useChannelDirectories(enabled = true) {
   return useQuery({
     queryKey: channelDirectoriesQueryKey,
     queryFn: getChannelDirectories,
+    enabled,
     staleTime: 15_000,
   })
 }
