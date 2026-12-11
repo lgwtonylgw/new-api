@@ -1553,9 +1553,13 @@ func TestOAuthRegistrationPasswordCompletion(t *testing.T) {
 	}
 	completed := completeOAuthRegistrationForTest(t, response)
 	require.Contains(t, completed.Body.String(), `"success":true`)
-	assert.NotEmpty(t, completed.Header().Values("Set-Cookie"))
+	assert.Empty(t, completed.Header().Values("Set-Cookie"))
+	assert.NotContains(t, completed.Body.String(), `"access_token"`)
 	account := model.User{Username: started.Data.Username, Password: "oauth-registration-password"}
 	require.NoError(t, account.ValidateAndFill(), "the first password must authenticate the same account")
+	sessions, err := model.CountActiveUserSessions(account.Id, time.Now().Unix())
+	require.NoError(t, err)
+	assert.Zero(t, sessions)
 	assert.Equal(t, provider.providerUserID, account.GitHubId)
 	assert.NotEqual(t, "oauth-registration-password", account.Password)
 	assert.NotContains(t, completed.Body.String(), account.Password)
@@ -1675,9 +1679,9 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			setupSecurityEnrollmentTest(t)
-			previousRegister := common.RegisterEnabled
-			common.RegisterEnabled = test.registerEnabled
-			t.Cleanup(func() { common.RegisterEnabled = previousRegister })
+			previousRegister, previousPasswordLogin := common.RegisterEnabled, common.PasswordLoginEnabled
+			common.RegisterEnabled, common.PasswordLoginEnabled = test.registerEnabled, true
+			t.Cleanup(func() { common.RegisterEnabled, common.PasswordLoginEnabled = previousRegister, previousPasswordLogin })
 			existing := &model.User{Username: "legacy-github", Email: "legacy-github@example.com", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AffCode: "legacy-github", AuthVersion: 1, GitHubId: test.existingGitHubID}
 			if test.withoutEmail {
 				existing.Email = ""
@@ -1725,7 +1729,7 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 				var created model.User
 				require.NoError(t, model.DB.Where("github_id = ?", "900001").First(&created).Error)
 				assert.NotEqual(t, existing.Id, created.Id)
-				assert.Equal(t, created.Id, result.Data.User.Id)
+				assert.Empty(t, response.Header().Values("Set-Cookie"))
 				return
 			}
 			assert.Empty(t, response.Header().Values("Set-Cookie"))

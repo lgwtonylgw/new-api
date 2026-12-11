@@ -44,7 +44,11 @@ export function SignUp() {
           </h2>
           {registration && (
             <p className='text-muted-foreground text-center text-sm'>
-              {t('Set a password to complete your registration.')}
+              {t(
+                registration.challenge.existing_user
+                  ? 'Set a password to complete sign in.'
+                  : 'Set a password to complete your registration.'
+              )}
             </p>
           )}
         </div>
@@ -55,19 +59,21 @@ export function SignUp() {
           <SignUpForm />
         )}
 
-        <p className='text-muted-foreground text-center text-sm'>
-          {t('Already have an account?')}{' '}
-          <Link
-            to='/sign-in'
-            onClick={() =>
-              useAuthStore.getState().auth.setPendingOAuthRegistration(null)
-            }
-            className='hover:text-primary font-medium underline underline-offset-4'
-          >
-            {t('Sign in')}
-          </Link>
-          .
-        </p>
+        {!registration?.challenge.existing_user && (
+          <p className='text-muted-foreground text-center text-sm'>
+            {t('Already have an account?')}{' '}
+            <Link
+              to='/sign-in'
+              onClick={() =>
+                useAuthStore.getState().auth.setPendingOAuthRegistration(null)
+              }
+              className='hover:text-primary font-medium underline underline-offset-4'
+            >
+              {t('Sign in')}
+            </Link>
+            .
+          </p>
+        )}
       </div>
     </AuthLayout>
   )

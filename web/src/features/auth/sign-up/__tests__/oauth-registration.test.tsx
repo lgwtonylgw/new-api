@@ -111,7 +111,9 @@ async function openRegistration(
   await user.click(
     await screen.findByRole('button', { name: 'Authorize GitHub' })
   )
-  await screen.findByRole('button', { name: 'Complete registration' })
+  await screen.findByRole('button', {
+    name: overrides.existing_user ? 'Set Password' : 'Complete registration',
+  })
   return { user, router }
 }
 
@@ -143,6 +145,13 @@ it('shows a usable username when the provider supplies no email', async () => {
   expect(screen.queryByLabelText('Email')).not.toBeInTheDocument()
 })
 
+it('shows password setup language for an existing account', async () => {
+  await openRegistration({ existing_user: true })
+  expect(screen.getByText('Set a password to complete sign in.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Set Password' })).toBeVisible()
+  expect(screen.queryByText('Already have an account?')).not.toBeInTheDocument()
+})
+
 it('validates password confirmation before submitting the registration grant', async () => {
   const post = vi.spyOn(api, 'post')
   const { user } = await openRegistration()
@@ -162,11 +171,13 @@ it('validates password confirmation before submitting the registration grant', a
 })
 
 it.each([false, true])(
-  'completes password setup with existing_user=%s and continues to the original destination',
+  'completes password setup with existing_user=%s and goes to the appropriate destination',
   async (existingUser) => {
     const post = vi
       .spyOn(api, 'post')
-      .mockResolvedValue({ data: { success: true, data: bundle } })
+      .mockResolvedValue({
+        data: { success: true, data: existingUser ? bundle : null },
+      })
     const { user, router } = await openRegistration({
       existing_user: existingUser,
     })
@@ -179,10 +190,16 @@ it.each([false, true])(
       'registration-password'
     )
     await user.click(
-      screen.getByRole('button', { name: 'Complete registration' })
+      screen.getByRole('button', {
+        name: existingUser ? 'Set Password' : 'Complete registration',
+      })
     )
-    await screen.findByText('Pricing destination')
-    expect(router.state.location.pathname).toBe('/pricing')
+    await screen.findByText(
+      existingUser ? 'Pricing destination' : 'Sign-in page'
+    )
+    expect(router.state.location.pathname).toBe(
+      existingUser ? '/pricing' : '/sign-in'
+    )
     expect(post).toHaveBeenCalledWith(
       existingUser
         ? '/api/oauth/password/complete'
@@ -197,7 +214,9 @@ it.each([false, true])(
         signal: expect.any(AbortSignal),
       })
     )
-    expect(useAuthStore.getState().auth.user?.id).toBe(bundle.user.id)
+    expect(useAuthStore.getState().auth.user?.id).toBe(
+      existingUser ? bundle.user.id : undefined
+    )
     expect(useAuthStore.getState().auth.pendingOAuthRegistration).toBeNull()
   }
 )

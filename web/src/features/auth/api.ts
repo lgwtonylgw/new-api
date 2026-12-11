@@ -69,8 +69,8 @@ export function isOAuthRegistrationChallenge(
 export async function completeOAuthRegistration(
   payload: { flow_token: string; password: string; confirm_password: string },
   signal?: AbortSignal
-): Promise<LoginResponse> {
-  const response = await api.post<LoginResponse>(
+): Promise<ApiResponse> {
+  const response = await api.post<ApiResponse>(
     '/api/oauth/registration/complete',
     payload,
     {

@@ -165,14 +165,9 @@ func CompleteOAuthRegistration(c *gin.Context) {
 		return
 	}
 	user.FinalizeOAuthUserCreation(user.InviterId)
-	method := "oauth:" + flow.Provider
-	if flow.Provider == "wechat" {
-		method = "wechat"
-	}
-	c.Set("login_method", method)
 	c.Set("role", user.Role)
 	recordUserSecurityAudit(c, user.Id, "user.password_change", map[string]any{"first_password": true, "provider": flow.Provider, "success": true})
-	setupLogin(user, nil, c)
+	common.ApiSuccess(c, nil)
 }
 
 func startOAuthPasswordSetup(c *gin.Context, provider string, user *model.User, migration *service.LegacyGitHubMigration) {

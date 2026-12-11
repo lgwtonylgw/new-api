@@ -99,6 +99,11 @@ export function OAuthRegistrationForm(props: {
 
   const submit = async (values: z.infer<typeof registrationSchema>) => {
     if (request.current || expired) return
+    const failureMessage = t(
+      challenge.existing_user
+        ? 'Failed to change password'
+        : 'Failed to create account'
+    )
     const controller = new AbortController()
     request.current = controller
     try {
@@ -115,17 +120,25 @@ export function OAuthRegistrationForm(props: {
       )
       if (controller.signal.aborted) return
       if (!result.success) {
-        throw createServerError(result, t('Failed to create account'))
+        throw createServerError(result, failureMessage)
       }
       reset({ password: '', confirmPassword: '' })
+      if (!challenge.existing_user) {
+        useAuthStore.getState().auth.setPendingOAuthRegistration(null)
+        toast.success(t('Account created! Please sign in'))
+        await navigate({
+          to: '/sign-in',
+          search: { password: true, redirect: props.pending.redirectTo },
+          replace: true,
+        })
+        return
+      }
       if (await handleLoginResult(result.data, props.pending.redirectTo)) {
         toast.success(t('Signed in successfully!'))
       }
     } catch (error: unknown) {
       if (!controller.signal.aborted) {
-        handleServerError(
-          AuthOperationError.from(error, t('Failed to create account'))
-        )
+        handleServerError(AuthOperationError.from(error, failureMessage))
       }
     } finally {
       if (request.current === controller) request.current = null
@@ -196,7 +209,9 @@ export function OAuthRegistrationForm(props: {
           {form.formState.isSubmitting && (
             <Loader2 className='size-4 animate-spin' />
           )}
-          {t('Complete registration')}
+          {t(
+            challenge.existing_user ? 'Set Password' : 'Complete registration'
+          )}
         </Button>
         <Button
           type='button'
