@@ -1426,6 +1426,26 @@ func TestOAuthPasswordSetupRequiresExistingFactor(t *testing.T) {
 	}
 }
 
+func TestOAuthPasswordSetupReplacesSessionsAtActiveLimit(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	previousPasswordLogin, previousLimit := common.PasswordLoginEnabled, common.UserSessionActiveLimit
+	common.PasswordLoginEnabled, common.UserSessionActiveLimit = true, 1
+	t.Cleanup(func() {
+		common.PasswordLoginEnabled, common.UserSessionActiveLimit = previousPasswordLogin, previousLimit
+	})
+	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
+	count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
+	started := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
+	completed := completeOAuthRegistrationForTest(t, started)
+	require.Contains(t, completed.Body.String(), `"access_token"`)
+	assert.NotEmpty(t, completed.Header().Values("Set-Cookie"))
+	count, err = model.CountActiveUserSessions(user.Id, time.Now().Unix())
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count)
+}
+
 func TestOAuthPasswordSetupRejectsStaleAuthorization(t *testing.T) {
 	for _, scenario := range []string{"expired", "auth version changed", "account disabled", "password already set", "unverified legacy grant"} {
 		t.Run(scenario, func(t *testing.T) {

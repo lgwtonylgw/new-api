@@ -143,27 +143,36 @@ function parseRatioMap(value: string): Record<string, number> {
   })
 }
 
-function parseUsableMap(value: string): Record<string, string> {
-  return safeJsonParse<Record<string, string>>(value, {
+type UsableGroupValue = string | { description: string }
+
+function parseUsableMap(value: string): Record<string, UsableGroupValue> {
+  return safeJsonParse<Record<string, UsableGroupValue>>(value, {
     fallback: {},
     silent: true,
   })
 }
 
-// Kept in the same option as selectable groups so a description survives being
-// turned off and later saved. The prefix is reserved and is not a selectable
-// group name. Must match setting.PreservedGroupDescriptionPrefix.
+// Older settings stored disabled descriptions under this prefix.
 const preservedGroupDescriptionPrefix = '#preserved-desc:'
 
-function splitUsableGroups(value: string): {
+function splitUsableGroups(value: string, groupRatio: string): {
   selectable: Record<string, string>
   preserved: Record<string, string>
 } {
   const selectable: Record<string, string> = {}
   const preserved: Record<string, string> = {}
+  const ratioMap = parseRatioMap(groupRatio)
   for (const [key, desc] of Object.entries(parseUsableMap(value))) {
+    if (typeof desc === 'object' && desc !== null) {
+      preserved[key] = String(desc.description ?? '')
+      continue
+    }
     const text = String(desc ?? '')
-    if (key.startsWith(preservedGroupDescriptionPrefix)) {
+    if (
+      key.startsWith(preservedGroupDescriptionPrefix) &&
+      !Object.hasOwn(ratioMap, key) &&
+      Object.hasOwn(ratioMap, key.slice(preservedGroupDescriptionPrefix.length))
+    ) {
       const name = key.slice(preservedGroupDescriptionPrefix.length)
       if (name) preserved[name] = text
       continue
@@ -190,7 +199,7 @@ function buildGroupPricingRows(
 ): GroupPricingRow[] {
   const ratioMap = parseRatioMap(groupRatio)
   const { selectable: selectableMap, preserved } =
-    splitUsableGroups(userUsableGroups)
+    splitUsableGroups(userUsableGroups, groupRatio)
   const topupMap = parseRatioMap(topupGroupRatio)
   const imageMap = parseRatioMap(imageGroupRatio)
   const names = new Set([
@@ -214,7 +223,7 @@ function buildGroupPricingRows(
 
 function serializeGroupPricingRows(rows: GroupPricingRow[]) {
   const groupRatio: Record<string, number> = {}
-  const userUsableGroups: Record<string, string> = {}
+  const userUsableGroups: Record<string, UsableGroupValue> = {}
   const topupGroupRatio: Record<string, number> = {}
   const imageGroupRatio: Record<string, number> = {}
 
@@ -225,7 +234,7 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
     if (row.selectable) {
       userUsableGroups[name] = row.description
     } else if (row.description) {
-      userUsableGroups[preservedGroupDescriptionPrefix + name] = row.description
+      userUsableGroups[name] = { description: row.description }
     }
     const topup = row.topupRatio.trim()
     if (topup !== '' && Number.isFinite(Number(topup))) {
@@ -330,7 +339,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   const registry = useMemo<RegistryEntry[]>(() => {
     const ratioMap = parseRatioMap(groupRatio)
     const { selectable: selectableMap, preserved } =
-      splitUsableGroups(userUsableGroups)
+      splitUsableGroups(userUsableGroups, groupRatio)
     const topupMap = parseRatioMap(topupGroupRatio)
     const imageMap = parseRatioMap(imageGroupRatio)
     const names = new Set([
@@ -510,6 +519,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
           if (!open) setDetailGroup(null)
         }}
         registry={registry}
+        groupRatio={groupRatio}
         topupGroupRatio={topupGroupRatio}
         imageGroupRatio={imageGroupRatio}
         userUsableGroups={userUsableGroups}
@@ -1345,6 +1355,7 @@ type GroupDetailSheetProps = {
   groupName: string | null
   onOpenChange: (open: boolean) => void
   registry: RegistryEntry[]
+  groupRatio: string
   topupGroupRatio: string
   imageGroupRatio: string
   userUsableGroups: string
@@ -1383,7 +1394,8 @@ function GroupDetailSheet(props: GroupDetailSheetProps) {
     const topupMap = parseRatioMap(props.topupGroupRatio)
     const imageMap = parseRatioMap(props.imageGroupRatio)
     const { selectable: selectableMap, preserved } = splitUsableGroups(
-      props.userUsableGroups
+      props.userUsableGroups,
+      props.groupRatio
     )
     const overrideMap = parseNestedRatioMap(props.groupGroupRatio)
     const specialMap = safeJsonParse<Record<string, Record<string, string>>>(
@@ -1438,6 +1450,7 @@ function GroupDetailSheet(props: GroupDetailSheetProps) {
     props.topupGroupRatio,
     props.imageGroupRatio,
     props.userUsableGroups,
+    props.groupRatio,
     props.groupGroupRatio,
     props.autoGroups,
     props.groupSpecialUsableGroup,

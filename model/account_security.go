@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -37,6 +38,16 @@ func SetInitialPasswordFromAuthFlow(token string, match AuthFlowMatch, expectedA
 			return ErrAccountPasswordState
 		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		if err := tx.Model(&UserSession{}).
+			Where("user_id = ? AND status = ?", user.Id, UserSessionStatusActive).
+			Updates(map[string]any{
+				"status":         UserSessionStatusRevoked,
+				"revoked_at":     now,
+				"revoked_reason": "user_security_changed",
+			}).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("password", hash).Error; err != nil {
