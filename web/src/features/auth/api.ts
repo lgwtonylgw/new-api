@@ -82,6 +82,22 @@ export async function completeOAuthRegistration(
   return response.data
 }
 
+export async function completeOAuthPasswordSetup(
+  payload: { flow_token: string; password: string; confirm_password: string },
+  signal?: AbortSignal
+): Promise<LoginResponse> {
+  const response = await api.post<LoginResponse>(
+    '/api/oauth/password/complete',
+    payload,
+    {
+      ...authRequestOptions,
+      signal,
+      skipAuthRefresh: true,
+    }
+  )
+  return response.data
+}
+
 // ============================================================================
 // Authentication APIs
 // ============================================================================

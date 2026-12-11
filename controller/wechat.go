@@ -116,6 +116,10 @@ func WeChatAuth(c *gin.Context) {
 		common.ApiErrorT(c, "User has been banned")
 		return
 	}
+	if user.Id > 0 && user.Password == "" && common.PasswordLoginEnabled {
+		startOAuthPasswordSetup(c, "wechat", &user, nil)
+		return
+	}
 	setupLogin(&user, nil, c)
 }
 

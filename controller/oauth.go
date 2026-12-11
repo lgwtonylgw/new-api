@@ -353,6 +353,9 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 			return
 		}
 		user.FinalizeOAuthUserCreation(user.InviterId)
+	} else if user.Password == "" && common.PasswordLoginEnabled {
+		startOAuthPasswordSetup(c, flow.Provider, user, migration)
+		return
 	}
 	setupLogin(user, migration, c)
 }

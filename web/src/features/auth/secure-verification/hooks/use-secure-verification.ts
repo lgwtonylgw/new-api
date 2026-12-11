@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
 import { AuthOperationError } from '@/lib/secure-verification'
-import type { AuthBundle } from '@/stores/auth-store'
 
 import type { PasskeyDomains } from '../../passkey/assertion'
 import {
@@ -33,6 +32,7 @@ import type {
   RequestLoginVerificationOptions,
   VerificationRequest,
   LoginChallenge,
+  LoginVerificationResult,
   SecureVerificationState,
   SecurityProof,
   VerificationInput,
@@ -133,7 +133,7 @@ type PendingVerification = PendingVerificationBase &
     | {
         kind: 'login'
         request: RequestLoginVerificationOptions
-        resolve: (bundle: AuthBundle | null) => void
+        resolve: (result: LoginVerificationResult | null) => void
         initialPassword?: never
       }
   )
@@ -255,7 +255,7 @@ export function useSecureVerification() {
   )
 
   const requestLoginVerification = useCallback(
-    (challenge: LoginChallenge): Promise<AuthBundle | null> => {
+    (challenge: LoginChallenge): Promise<LoginVerificationResult | null> => {
       if (pending.current) return Promise.resolve(null)
       return new Promise((resolve, reject) => {
         const current: PendingVerification = {

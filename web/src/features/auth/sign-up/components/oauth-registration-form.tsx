@@ -37,7 +37,10 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { completeOAuthRegistration } from '@/features/auth/api'
+import {
+  completeOAuthPasswordSetup,
+  completeOAuthRegistration,
+} from '@/features/auth/api'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { handleServerError } from '@/lib/handle-server-error'
 import { accountPasswordSchema } from '@/lib/password-policy'
@@ -99,7 +102,10 @@ export function OAuthRegistrationForm(props: {
     const controller = new AbortController()
     request.current = controller
     try {
-      const result = await completeOAuthRegistration(
+      const complete = challenge.existing_user
+        ? completeOAuthPasswordSetup
+        : completeOAuthRegistration
+      const result = await complete(
         {
           flow_token: challenge.flow_token,
           password: values.password,

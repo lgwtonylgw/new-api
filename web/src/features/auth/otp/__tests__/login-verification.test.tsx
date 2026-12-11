@@ -94,6 +94,11 @@ function renderLoginVerification(
     }),
     createRoute({
       getParentRoute: () => root,
+      path: '/sign-up',
+      component: () => <div>Password setup page</div>,
+    }),
+    createRoute({
+      getParentRoute: () => root,
       path: '/pricing',
       component: () => <div>Pricing destination</div>,
     }),
@@ -213,6 +218,36 @@ it('cancels verification with Escape and returns to sign-in without authenticati
   expect(post).not.toHaveBeenCalled()
   expect(useAuthStore.getState().auth.user).toBeNull()
   expect(useAuthStore.getState().auth.pendingLoginVerification).toBeNull()
+})
+
+it('continues verified OAuth login to password setup and preserves the original destination', async () => {
+  const challenge = {
+    require_registration: true,
+    existing_user: true,
+    flow_token: 'verified-password-setup',
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+    provider_name: 'GitHub',
+    username: 'verified-user',
+    email: '',
+  } as const
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: challenge },
+  })
+  const { router } = renderLoginVerification()
+  const user = userEvent.setup()
+  await user.type(
+    await screen.findByLabelText('Authenticator code or backup code'),
+    '123456'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  await screen.findByText('Password setup page')
+  expect(router.state.location.pathname).toBe('/sign-up')
+  expect(useAuthStore.getState().auth.user).toBeNull()
+  expect(useAuthStore.getState().auth.accessToken).toBeNull()
+  expect(useAuthStore.getState().auth.pendingOAuthRegistration).toEqual({
+    challenge,
+    redirectTo: '/pricing?view=grid',
+  })
 })
 
 it.each(['unmount', 'account switch'] as const)(

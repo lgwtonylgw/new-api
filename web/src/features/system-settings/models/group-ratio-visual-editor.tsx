@@ -31,6 +31,7 @@ import {
   useMemo,
   useEffect,
   useCallback,
+  useRef,
   memo,
   type ReactNode,
 } from 'react'
@@ -149,6 +150,29 @@ function parseUsableMap(value: string): Record<string, string> {
   })
 }
 
+// Kept in the same option as selectable groups so a description survives being
+// turned off and later saved. The prefix is reserved and is not a selectable
+// group name. Must match setting.PreservedGroupDescriptionPrefix.
+const preservedGroupDescriptionPrefix = '#preserved-desc:'
+
+function splitUsableGroups(value: string): {
+  selectable: Record<string, string>
+  preserved: Record<string, string>
+} {
+  const selectable: Record<string, string> = {}
+  const preserved: Record<string, string> = {}
+  for (const [key, desc] of Object.entries(parseUsableMap(value))) {
+    const text = String(desc ?? '')
+    if (key.startsWith(preservedGroupDescriptionPrefix)) {
+      const name = key.slice(preservedGroupDescriptionPrefix.length)
+      if (name) preserved[name] = text
+      continue
+    }
+    selectable[key] = text
+  }
+  return { selectable, preserved }
+}
+
 function parseNestedRatioMap(
   value: string
 ): Record<string, Record<string, number>> {
@@ -165,12 +189,14 @@ function buildGroupPricingRows(
   imageGroupRatio: string
 ): GroupPricingRow[] {
   const ratioMap = parseRatioMap(groupRatio)
-  const usableMap = parseUsableMap(userUsableGroups)
+  const { selectable: selectableMap, preserved } =
+    splitUsableGroups(userUsableGroups)
   const topupMap = parseRatioMap(topupGroupRatio)
   const imageMap = parseRatioMap(imageGroupRatio)
   const names = new Set([
     ...Object.keys(ratioMap),
-    ...Object.keys(usableMap),
+    ...Object.keys(selectableMap),
+    ...Object.keys(preserved),
     ...Object.keys(topupMap),
     ...Object.keys(imageMap),
   ])
@@ -181,8 +207,8 @@ function buildGroupPricingRows(
     ratio: String(normalizeRatio(ratioMap[name])),
     topupRatio: Object.hasOwn(topupMap, name) ? String(topupMap[name]) : '',
     imageRatio: Object.hasOwn(imageMap, name) ? String(imageMap[name]) : '',
-    selectable: Object.hasOwn(usableMap, name),
-    description: String(usableMap[name] ?? ''),
+    selectable: Object.hasOwn(selectableMap, name),
+    description: String(selectableMap[name] ?? preserved[name] ?? ''),
   }))
 }
 
@@ -198,6 +224,8 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
     groupRatio[name] = normalizeRatio(row.ratio)
     if (row.selectable) {
       userUsableGroups[name] = row.description
+    } else if (row.description) {
+      userUsableGroups[preservedGroupDescriptionPrefix + name] = row.description
     }
     const topup = row.topupRatio.trim()
     if (topup !== '' && Number.isFinite(Number(topup))) {
@@ -301,12 +329,14 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
 
   const registry = useMemo<RegistryEntry[]>(() => {
     const ratioMap = parseRatioMap(groupRatio)
-    const usableMap = parseUsableMap(userUsableGroups)
+    const { selectable: selectableMap, preserved } =
+      splitUsableGroups(userUsableGroups)
     const topupMap = parseRatioMap(topupGroupRatio)
     const imageMap = parseRatioMap(imageGroupRatio)
     const names = new Set([
       ...Object.keys(ratioMap),
-      ...Object.keys(usableMap),
+      ...Object.keys(selectableMap),
+      ...Object.keys(preserved),
       ...Object.keys(topupMap),
       ...Object.keys(imageMap),
     ])
@@ -518,6 +548,8 @@ function GroupPricingTable({
       imageGroupRatio
     )
   )
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
 
   useEffect(() => {
     const incomingSignature = sourceGroupPricingSignature(
@@ -541,6 +573,7 @@ function GroupPricingTable({
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
+      rowsRef.current = nextRows
       setRows(nextRows)
       const serialized = serializeGroupPricingRows(nextRows)
       onChange('GroupRatio', serialized.GroupRatio)
@@ -558,10 +591,12 @@ function GroupPricingTable({
       value: string | number | boolean
     ) => {
       emitRows(
-        rows.map((row) => (row._id === id ? { ...row, [field]: value } : row))
+        rowsRef.current.map((row) =>
+          row._id === id ? { ...row, [field]: value } : row
+        )
       )
     },
-    [emitRows, rows]
+    [emitRows]
   )
 
   const addRow = useCallback(() => {
@@ -772,21 +807,24 @@ function GroupPricingTable({
                 id: 'description',
                 header: t('Description'),
                 className: 'min-w-56',
-                cell: (row) =>
-                  row.selectable ? (
+                cell: (row) => (
+                  <>
                     <Input
                       value={row.description}
+                      hidden={!row.selectable}
                       aria-label={t('Group description')}
                       placeholder={t('Group description')}
                       onChange={(event) =>
                         updateRow(row._id, 'description', event.target.value)
                       }
                     />
-                  ) : (
-                    <span className='text-muted-foreground px-3 text-sm'>
-                      -
-                    </span>
-                  ),
+                    {!row.selectable && (
+                      <span className='text-muted-foreground px-3 text-sm'>
+                        -
+                      </span>
+                    )}
+                  </>
+                ),
               },
               {
                 id: 'actions',
@@ -1344,7 +1382,9 @@ function GroupDetailSheet(props: GroupDetailSheetProps) {
     const entry = props.registry.find((item) => item.name === name)
     const topupMap = parseRatioMap(props.topupGroupRatio)
     const imageMap = parseRatioMap(props.imageGroupRatio)
-    const usableMap = parseUsableMap(props.userUsableGroups)
+    const { selectable: selectableMap, preserved } = splitUsableGroups(
+      props.userUsableGroups
+    )
     const overrideMap = parseNestedRatioMap(props.groupGroupRatio)
     const specialMap = safeJsonParse<Record<string, Record<string, string>>>(
       props.groupSpecialUsableGroup,
@@ -1385,8 +1425,8 @@ function GroupDetailSheet(props: GroupDetailSheetProps) {
       ratio: entry?.ratio,
       topupRatio: Object.hasOwn(topupMap, name) ? String(topupMap[name]) : null,
       imageRatio: imageMap[name],
-      selectable: Object.hasOwn(usableMap, name),
-      description: String(usableMap[name] ?? ''),
+      selectable: Object.hasOwn(selectableMap, name),
+      description: String(selectableMap[name] ?? preserved[name] ?? ''),
       incomingOverrides,
       outgoingOverrides,
       visibilityRules,

@@ -147,6 +147,7 @@ export type VerificationRequest =
   | RequestLoginVerificationOptions
 export interface OAuthRegistrationChallenge {
   require_registration: true
+  existing_user?: boolean
   flow_token: string
   expires_at: number
   provider_name: string
@@ -154,10 +155,9 @@ export interface OAuthRegistrationChallenge {
   email: string
 }
 
-export type LoginResult =
-  | AuthBundle
-  | LoginChallenge
-  | OAuthRegistrationChallenge
+export type LoginVerificationResult = AuthBundle | OAuthRegistrationChallenge
+
+export type LoginResult = LoginVerificationResult | LoginChallenge
 
 export type SecureVerificationState =
   | { phase: 'idle' }

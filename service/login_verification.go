@@ -1,14 +1,80 @@
 package service
 
 import (
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/oauth"
 	"gorm.io/gorm"
 )
 
 const LoginVerificationTTL = 5 * time.Minute
+
+const OAuthPasswordSetupPurpose = "oauth_password_setup"
+
+type OAuthPasswordSetupPayload struct {
+	UserID             int    `json:"user_id"`
+	AuthVersion        int64  `json:"auth_version"`
+	LoginVerified      bool   `json:"login_verified"`
+	VerificationMethod string `json:"verification_method,omitempty"`
+}
+
+type OAuthPasswordSetupChallenge struct {
+	RequireRegistration bool   `json:"require_registration"`
+	ExistingUser        bool   `json:"existing_user"`
+	FlowToken           string `json:"flow_token"`
+	ExpiresAt           int64  `json:"expires_at"`
+	ProviderName        string `json:"provider_name"`
+	Username            string `json:"username"`
+	Email               string `json:"email"`
+	UserID              int    `json:"-"`
+}
+
+type LoginVerificationResult struct {
+	Bundle        *AuthBundle
+	Migration     *LegacyGitHubMigration
+	PasswordSetup *OAuthPasswordSetupChallenge
+}
+
+// CreateOAuthPasswordSetupChallenge is called after the shared login policy
+// succeeds. The version-bound grant contains no passwords or provider tokens.
+func CreateOAuthPasswordSetupChallenge(tx *gorm.DB, user *model.User, provider, verificationMethod string) (*OAuthPasswordSetupChallenge, error) {
+	if user == nil || user.Id <= 0 || user.AuthVersion <= 0 {
+		return nil, model.ErrAuthFlowInvalid
+	}
+	name := "WeChat"
+	if provider == "wechat" {
+		if !common.WeChatAuthEnabled {
+			return nil, model.ErrAuthFlowInvalid
+		}
+	} else {
+		configured := oauth.GetProvider(provider)
+		if configured == nil || !configured.IsEnabled() {
+			return nil, model.ErrAuthFlowInvalid
+		}
+		name = configured.GetName()
+	}
+	payload, err := common.Marshal(OAuthPasswordSetupPayload{
+		UserID: user.Id, AuthVersion: user.AuthVersion, LoginVerified: true, VerificationMethod: verificationMethod,
+	})
+	if err != nil {
+		return nil, err
+	}
+	expiresAt := time.Now().Add(LoginVerificationTTL)
+	token, _, err := model.CreateAuthFlowWithTx(tx, model.AuthFlowCreate{
+		Purpose: OAuthPasswordSetupPurpose, Provider: provider, Intent: model.AuthFlowIntentLogin,
+		UserId: user.Id, Payload: string(payload), ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &OAuthPasswordSetupChallenge{
+		RequireRegistration: true, ExistingUser: true, FlowToken: token, ExpiresAt: expiresAt.Unix(),
+		ProviderName: name, Username: user.Username, Email: user.Email, UserID: user.Id,
+	}, nil
+}
 
 type LoginChallenge struct {
 	RequireVerification bool                       `json:"require_verification"`
@@ -19,7 +85,7 @@ type LoginChallenge struct {
 
 // LegacyGitHubMigration is a GitHub binding rewrite from the stored login name
 // to the numeric account ID. On the login path it waits for the login
-// verification and is written in the transaction that issues the session.
+// verification and is written in the transaction that issues the next login grant.
 type LegacyGitHubMigration struct {
 	GitHubID string
 	LegacyID string
@@ -127,39 +193,38 @@ func requireLoginVerificationMethod(state *model.UserVerificationState, method s
 	return ErrProofMethod
 }
 
-func VerifyLoginCode(token, code, ip, userAgent string) (*AuthBundle, *LegacyGitHubMigration, error) {
+func VerifyLoginCode(token, code, ip, userAgent string) (*LoginVerificationResult, error) {
 	verification, err := RequireLoginVerification(token, VerificationMethodTwoFA)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	twoFA, err := model.GetTwoFAByUserId(verification.State.UserID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := VerifyTwoFactorCode(twoFA, code); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	return CompleteLoginVerification(token, verification, VerificationMethodTwoFA, ip, userAgent)
 }
 
 // CompleteLoginVerification must only run after a concrete factor ceremony.
 // Recheck the bound version and method while consuming the flow and creating the
-// session atomically; a different request cannot reuse this authorization. The
+// session or password setup grant atomically. The
 // returned migration is non-nil when the flow's pending GitHub binding rewrite
-// was written together with the session.
-func CompleteLoginVerification(token string, verification *LoginVerification, method, ip, userAgent string) (*AuthBundle, *LegacyGitHubMigration, error) {
+// was written together with that authorization.
+func CompleteLoginVerification(token string, verification *LoginVerification, method, ip, userAgent string) (*LoginVerificationResult, error) {
 	if verification == nil || verification.Flow == nil || verification.State == nil {
-		return nil, nil, model.ErrAuthFlowInvalid
-	}
-	session, refreshSecret, err := newLoginSession(verification.State.UserID, verification.payload.AuthVersion, verification.payload.LoginMethod, ip, userAgent)
-	if err != nil {
-		return nil, nil, err
+		return nil, model.ErrAuthFlowInvalid
 	}
 	var migration *LegacyGitHubMigration
-	if err := model.CreateUserSessionFromLoginFlow(token, session, func(tx *gorm.DB, flow *model.AuthFlow, state *model.UserVerificationState) error {
+	validate := func(tx *gorm.DB, flow *model.AuthFlow, state *model.UserVerificationState) error {
 		var payload loginFlowPayload
 		if flow.Id != verification.Flow.Id || common.UnmarshalJsonStr(flow.Payload, &payload) != nil || payload != verification.payload {
 			return model.ErrAuthFlowInvalid
+		}
+		if state.Status != common.UserStatusEnabled || state.AuthVersion != payload.AuthVersion {
+			return model.ErrUserSessionInactive
 		}
 		if err := requireLoginVerificationMethod(state, method); err != nil {
 			return err
@@ -177,13 +242,49 @@ func CompleteLoginVerification(token string, verification *LoginVerification, me
 			migration = &LegacyGitHubMigration{GitHubID: payload.PendingGitHubID, LegacyID: payload.PendingGitHubLegacyID}
 		}
 		return nil
-	}); err != nil {
-		return nil, nil, err
+	}
+	provider, isOAuth := strings.CutPrefix(verification.payload.LoginMethod, "oauth:")
+	if verification.payload.LoginMethod == "wechat" {
+		provider, isOAuth = "wechat", true
+	}
+	if isOAuth && common.PasswordLoginEnabled && !verification.State.HasPassword {
+		var challenge *OAuthPasswordSetupChallenge
+		_, err := model.ConsumeAuthFlowWithAction(token, model.AuthFlowMatch{
+			Purpose: model.AuthFlowPurposeLoginVerification, UserId: verification.State.UserID,
+		}, func(tx *gorm.DB, flow *model.AuthFlow) error {
+			state, err := model.GetUserVerificationStateWithTx(tx, flow.UserId)
+			if err != nil {
+				return err
+			}
+			if err := validate(tx, flow, state); err != nil {
+				return err
+			}
+			if state.HasPassword {
+				return model.ErrAccountPasswordState
+			}
+			var user model.User
+			if err := tx.Select("id", "username", "email", "auth_version").First(&user, flow.UserId).Error; err != nil {
+				return err
+			}
+			challenge, err = CreateOAuthPasswordSetupChallenge(tx, &user, provider, method)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &LoginVerificationResult{PasswordSetup: challenge, Migration: migration}, nil
+	}
+	session, refreshSecret, err := newLoginSession(verification.State.UserID, verification.payload.AuthVersion, verification.payload.LoginMethod, ip, userAgent)
+	if err != nil {
+		return nil, err
+	}
+	if err := model.CreateUserSessionFromLoginFlow(token, session, validate); err != nil {
+		return nil, err
 	}
 	bundle, err := issueAuthBundle(session, session.SID+"."+refreshSecret, true)
 	if err != nil {
 		_, _ = model.RevokeUserSession(session.UserID, session.SID, "token_issue_failed")
-		return nil, nil, err
+		return nil, err
 	}
-	return bundle, migration, nil
+	return &LoginVerificationResult{Bundle: bundle, Migration: migration}, nil
 }

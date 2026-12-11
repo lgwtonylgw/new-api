@@ -30,6 +30,7 @@ import { SecureVerificationDialog } from '../components/secure-verification-dial
 import { useSecureVerification } from '../hooks/use-secure-verification'
 import type {
   RequestVerificationOptions,
+  LoginVerificationResult,
   SecurityProof,
   VerificationRequirements,
 } from '../types'
@@ -104,7 +105,7 @@ afterEach(() => {
 })
 
 function LoginHarness(props: {
-  onResult: (bundle: AuthBundle | null) => void
+  onResult: (result: LoginVerificationResult | null) => void
 }) {
   const verification = useSecureVerification()
   const [client] = useState(

@@ -1336,8 +1336,9 @@ func completeOAuthRegistrationForTest(t *testing.T, response *httptest.ResponseR
 	t.Helper()
 	var result struct {
 		Data struct {
-			Required bool   `json:"require_registration"`
-			Token    string `json:"flow_token"`
+			Required     bool   `json:"require_registration"`
+			ExistingUser bool   `json:"existing_user"`
+			Token        string `json:"flow_token"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
@@ -1347,7 +1348,166 @@ func completeOAuthRegistrationForTest(t *testing.T, response *httptest.ResponseR
 	require.Empty(t, response.Header().Values("Set-Cookie"), "registration must not issue a login cookie")
 	body, err := common.Marshal(map[string]string{"flow_token": result.Data.Token, "password": "oauth-registration-password", "confirm_password": "oauth-registration-password"})
 	require.NoError(t, err)
+	if result.Data.ExistingUser {
+		return securityEnrollmentRequest(http.MethodPost, "/api/oauth/password/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthPasswordSetup)
+	}
 	return securityEnrollmentRequest(http.MethodPost, "/api/oauth/registration/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthRegistration)
+}
+
+func TestOAuthPasswordSetupRequiresExistingFactor(t *testing.T) {
+	for _, method := range []string{service.VerificationMethodTwoFA, service.VerificationMethodPasskey} {
+		t.Run(method, func(t *testing.T) {
+			user, identity := setupSecurityEnrollmentTest(t)
+			previousPasswordLogin := common.PasswordLoginEnabled
+			common.PasswordLoginEnabled = true
+			t.Cleanup(func() { common.PasswordLoginEnabled = previousPasswordLogin })
+			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
+			var key *ecdsa.PrivateKey
+			if method == service.VerificationMethodTwoFA {
+				require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
+			} else {
+				key = newSecurityLoginPasskey(t, user.Id)
+			}
+			response := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
+			var result struct {
+				Success bool                   `json:"success"`
+				Data    service.LoginChallenge `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			require.True(t, result.Success, response.Body.String())
+			require.True(t, result.Data.RequireVerification, "existing factors must be verified before offering password setup")
+			assert.NotContains(t, response.Body.String(), "require_registration")
+			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			stored, err := model.GetUserById(user.Id, true)
+			require.NoError(t, err)
+			assert.Empty(t, stored.Password)
+			assert.Equal(t, identity.UserAuthVersion, stored.AuthVersion)
+			_, _, err = service.ValidateLoginSession(identity)
+			require.NoError(t, err, "offering verification must preserve existing sessions")
+			handler, path := VerifyLogin, "/api/user/login/verify"
+			var payload any
+			if method == service.VerificationMethodPasskey {
+				flowToken, challenge := beginSecurityLoginPasskey(t, result.Data.FlowToken)
+				payload = map[string]any{
+					"flow_token": result.Data.FlowToken, "passkey_flow_token": flowToken,
+					"credential": securityPasskeyResponse(t, key, challenge, false, 0, true),
+				}
+				handler, path = LoginPasskeyFinish, "/api/user/login/passkey/finish"
+			} else {
+				invalidBody, err := common.Marshal(map[string]string{"flow_token": result.Data.FlowToken, "code": "invalid-code"})
+				require.NoError(t, err)
+				failed := securityEnrollmentRequest(http.MethodPost, path, string(invalidBody), "", service.AuthIdentity{}, handler)
+				assert.NotContains(t, failed.Body.String(), `"success":true`)
+				code, err := totp.GenerateCode("JBSWY3DPEHPK3PXP", time.Now())
+				require.NoError(t, err)
+				payload = map[string]string{"flow_token": result.Data.FlowToken, "code": code}
+			}
+			body, err := common.Marshal(payload)
+			require.NoError(t, err)
+			verified := securityEnrollmentRequest(http.MethodPost, path, string(body), "", service.AuthIdentity{}, handler)
+			require.Contains(t, verified.Body.String(), `"existing_user":true`)
+			assert.NotContains(t, verified.Body.String(), "access_token")
+			assert.Empty(t, verified.Header().Values("Set-Cookie"))
+			stored, err = model.GetUserById(user.Id, true)
+			require.NoError(t, err)
+			assert.Empty(t, stored.Password)
+			assert.Equal(t, identity.UserAuthVersion, stored.AuthVersion)
+			replayed := securityEnrollmentRequest(http.MethodPost, path, string(body), "", service.AuthIdentity{}, handler)
+			assert.NotContains(t, replayed.Body.String(), `"success":true`)
+			completed := completeOAuthRegistrationForTest(t, verified)
+			require.Contains(t, completed.Body.String(), `"access_token"`)
+			assert.NotEmpty(t, completed.Header().Values("Set-Cookie"))
+			assert.NotContains(t, completeOAuthRegistrationForTest(t, verified).Body.String(), `"success":true`)
+			stored, err = model.GetUserById(user.Id, true)
+			require.NoError(t, err)
+			assert.True(t, common.ValidatePasswordAndHash("oauth-registration-password", stored.Password))
+			assert.Equal(t, identity.UserAuthVersion+1, stored.AuthVersion)
+		})
+	}
+}
+
+func TestOAuthPasswordSetupRejectsStaleAuthorization(t *testing.T) {
+	for _, scenario := range []string{"expired", "auth version changed", "account disabled", "password already set", "unverified legacy grant"} {
+		t.Run(scenario, func(t *testing.T) {
+			user, _ := setupSecurityEnrollmentTest(t)
+			previous := common.PasswordLoginEnabled
+			common.PasswordLoginEnabled = true
+			t.Cleanup(func() { common.PasswordLoginEnabled = previous })
+			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
+			started := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
+			var result struct {
+				Data struct {
+					Token string `json:"flow_token"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(started.Body.Bytes(), &result))
+			flow, err := model.GetAuthFlow(result.Data.Token, model.AuthFlowMatch{Purpose: oauthPasswordSetupPurpose})
+			require.NoError(t, err)
+			expectedPassword := ""
+			switch scenario {
+			case "expired":
+				require.NoError(t, model.DB.Model(flow).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+			case "auth version changed":
+				_, err := model.BumpUserAuthVersion(user.Id)
+				require.NoError(t, err)
+			case "account disabled":
+				require.NoError(t, model.DB.Model(user).Update("status", common.UserStatusDisabled).Error)
+			case "password already set":
+				expectedPassword, err = common.HashAccountPassword("already-set-password!42")
+				require.NoError(t, err)
+				require.NoError(t, model.DB.Model(user).Update("password", expectedPassword).Error)
+			case "unverified legacy grant":
+				payload, err := common.Marshal(map[string]any{"user_id": user.Id, "auth_version": user.AuthVersion})
+				require.NoError(t, err)
+				require.NoError(t, model.DB.Model(flow).Update("payload", string(payload)).Error)
+			}
+			completed := completeOAuthRegistrationForTest(t, started)
+			assert.NotContains(t, completed.Body.String(), `"success":true`)
+			stored, err := model.GetUserById(user.Id, true)
+			require.NoError(t, err)
+			assert.Equal(t, expectedPassword, stored.Password)
+			assert.Empty(t, completed.Header().Values("Set-Cookie"))
+		})
+	}
+}
+
+func TestOAuthPasswordSetupConcurrentGrantsSetOnePassword(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	previous := common.PasswordLoginEnabled
+	common.PasswordLoginEnabled = true
+	t.Cleanup(func() { common.PasswordLoginEnabled = previous })
+	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
+	provider := &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"}
+	var tokens []string
+	for range 2 {
+		started := legacyGitHubOAuthLogin(t, provider)
+		var result struct {
+			Data struct {
+				Token string `json:"flow_token"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(started.Body.Bytes(), &result))
+		require.NotEmpty(t, result.Data.Token)
+		tokens = append(tokens, result.Data.Token)
+	}
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for index, token := range tokens {
+		password := []string{"first-password!42", "second-password!42"}[index]
+		body, err := common.Marshal(map[string]string{"flow_token": token, "password": password, "confirm_password": password})
+		require.NoError(t, err)
+		go func() {
+			<-start
+			results <- securityEnrollmentRequest(http.MethodPost, "/api/oauth/password/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthPasswordSetup)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	assert.NotEqual(t, strings.Contains(first.Body.String(), `"success":true`), strings.Contains(second.Body.String(), `"success":true`), "only one grant may set the first password")
+	stored, err := model.GetUserById(user.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, user.AuthVersion+1, stored.AuthVersion)
+	assert.True(t, common.ValidatePasswordAndHash("first-password!42", stored.Password) || common.ValidatePasswordAndHash("second-password!42", stored.Password))
 }
 
 func TestOAuthRegistrationPasswordCompletion(t *testing.T) {
@@ -1528,9 +1688,7 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 			}
 			provider := &legacyGitHubOAuthProvider{providerUserID: "900001", legacyID: test.legacyID, verifiedEmails: test.verifiedEmails, verifiedEmailsErr: test.verifiedEmailsErr}
 			response := legacyGitHubOAuthLogin(t, provider)
-			if test.expectNewAccount {
-				response = completeOAuthRegistrationForTest(t, response)
-			}
+			response = completeOAuthRegistrationForTest(t, response)
 			var result struct {
 				Success bool   `json:"success"`
 				Message string `json:"message"`
@@ -1620,6 +1778,7 @@ func TestOAuthLoginLegacyGitHubBindingMigratesAfterLoginVerification(t *testing.
 			require.NoError(t, err)
 			for attempt := range 2 {
 				response = securityEnrollmentRequest(http.MethodPost, "/api/user/login/verify", string(body), "", service.AuthIdentity{}, VerifyLogin)
+				response = completeOAuthRegistrationForTest(t, response)
 				var result securityEnrollmentResponse
 				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 				assert.Equal(t, attempt == 0 && expectLogin, result.Success, response.Body.String())

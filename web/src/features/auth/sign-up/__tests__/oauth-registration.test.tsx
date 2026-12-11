@@ -161,39 +161,46 @@ it('validates password confirmation before submitting the registration grant', a
   expect(post).not.toHaveBeenCalled()
 })
 
-it('completes registration and continues to the original destination', async () => {
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValue({ data: { success: true, data: bundle } })
-  const { user, router } = await openRegistration()
-  await user.type(
-    screen.getByLabelText('Password', { exact: true }),
-    'registration-password'
-  )
-  await user.type(
-    screen.getByLabelText('Confirm password'),
-    'registration-password'
-  )
-  await user.click(
-    screen.getByRole('button', { name: 'Complete registration' })
-  )
-  await screen.findByText('Pricing destination')
-  expect(router.state.location.pathname).toBe('/pricing')
-  expect(post).toHaveBeenCalledWith(
-    '/api/oauth/registration/complete',
-    {
-      flow_token: 'registration-grant',
-      password: 'registration-password',
-      confirm_password: 'registration-password',
-    },
-    expect.objectContaining({
-      skipAuthRefresh: true,
-      signal: expect.any(AbortSignal),
+it.each([false, true])(
+  'completes password setup with existing_user=%s and continues to the original destination',
+  async (existingUser) => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true, data: bundle } })
+    const { user, router } = await openRegistration({
+      existing_user: existingUser,
     })
-  )
-  expect(useAuthStore.getState().auth.user?.id).toBe(bundle.user.id)
-  expect(useAuthStore.getState().auth.pendingOAuthRegistration).toBeNull()
-})
+    await user.type(
+      screen.getByLabelText('Password', { exact: true }),
+      'registration-password'
+    )
+    await user.type(
+      screen.getByLabelText('Confirm password'),
+      'registration-password'
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Complete registration' })
+    )
+    await screen.findByText('Pricing destination')
+    expect(router.state.location.pathname).toBe('/pricing')
+    expect(post).toHaveBeenCalledWith(
+      existingUser
+        ? '/api/oauth/password/complete'
+        : '/api/oauth/registration/complete',
+      {
+        flow_token: 'registration-grant',
+        password: 'registration-password',
+        confirm_password: 'registration-password',
+      },
+      expect.objectContaining({
+        skipAuthRefresh: true,
+        signal: expect.any(AbortSignal),
+      })
+    )
+    expect(useAuthStore.getState().auth.user?.id).toBe(bundle.user.id)
+    expect(useAuthStore.getState().auth.pendingOAuthRegistration).toBeNull()
+  }
+)
 
 it('aborts completion when leaving and ignores a late response', async () => {
   let resolve!: (result: unknown) => void

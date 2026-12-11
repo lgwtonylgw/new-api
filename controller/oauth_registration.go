@@ -7,11 +7,15 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-const oauthRegistrationPurpose = "oauth_registration"
+const (
+	oauthRegistrationPurpose  = "oauth_registration"
+	oauthPasswordSetupPurpose = service.OAuthPasswordSetupPurpose
+)
 
 // Only server-verified identity and profile fields survive the provider round
 // trip. Passwords and provider access tokens must never enter the flow payload.
@@ -169,4 +173,95 @@ func CompleteOAuthRegistration(c *gin.Context) {
 	c.Set("role", user.Role)
 	recordUserSecurityAudit(c, user.Id, "user.password_change", map[string]any{"first_password": true, "provider": flow.Provider, "success": true})
 	setupLogin(user, nil, c)
+}
+
+func startOAuthPasswordSetup(c *gin.Context, provider string, user *model.User, migration *service.LegacyGitHubMigration) {
+	if user == nil || user.Id <= 0 || user.Password != "" {
+		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+		return
+	}
+	method := "oauth:" + provider
+	if provider == "wechat" {
+		method = "wechat"
+	}
+	verification, err := service.StartLoginVerification(user, method, migration)
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	setAuthNoStore(c)
+	if verification != nil {
+		common.ApiSuccess(c, verification)
+		return
+	}
+	challenge, err := service.CreateOAuthPasswordSetupChallenge(model.DB, user, provider, "")
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	common.ApiSuccess(c, challenge)
+}
+
+func CompleteOAuthPasswordSetup(c *gin.Context) {
+	setAuthNoStore(c)
+	if !common.PasswordLoginEnabled {
+		common.ApiErrorT(c, "Password login has been disabled by administrator")
+		return
+	}
+	var request struct {
+		FlowToken       string `json:"flow_token"`
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil || request.FlowToken == "" || request.Password != request.ConfirmPassword {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := common.ValidateNewAccountPassword(request.Password); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	flow, err := model.GetAuthFlow(request.FlowToken, model.AuthFlowMatch{Purpose: oauthPasswordSetupPurpose, Intent: model.AuthFlowIntentLogin})
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	if flow.Provider == "wechat" {
+		if !common.WeChatAuthEnabled {
+			common.ApiErrorT(c, "{{provider}} login and registration has not been enabled by administrator", providerParams("WeChat"))
+			return
+		}
+	} else {
+		provider := oauth.GetProvider(flow.Provider)
+		if provider == nil || !provider.IsEnabled() {
+			writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+			return
+		}
+	}
+	var payload service.OAuthPasswordSetupPayload
+	if err := common.UnmarshalJsonStr(flow.Payload, &payload); err != nil || payload.UserID <= 0 || flow.UserId != payload.UserID || payload.AuthVersion <= 0 || !payload.LoginVerified {
+		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+		return
+	}
+	user, err := model.SetInitialPasswordFromAuthFlow(request.FlowToken, model.AuthFlowMatch{
+		Purpose: oauthPasswordSetupPurpose, Provider: flow.Provider, Intent: model.AuthFlowIntentLogin, UserId: payload.UserID,
+	}, payload.AuthVersion, request.Password)
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	if err := model.PublishUserAuthCache(user.Id); err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	_ = service.NotifyAccountSecurityChange(user.Email, "Password updated")
+	method := "oauth:" + flow.Provider
+	if flow.Provider == "wechat" {
+		method = "wechat"
+	}
+	c.Set("login_method", method)
+	c.Set("login_verification_method", payload.VerificationMethod)
+	c.Set("role", user.Role)
+	recordUserSecurityAudit(c, user.Id, "user.password_change", map[string]any{"first_password": true, "provider": flow.Provider, "existing_user": true, "success": true})
+	setupLoginAtAuthVersion(user, user.AuthVersion, c)
 }

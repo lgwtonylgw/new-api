@@ -164,7 +164,9 @@ describe('group settings workspace', () => {
     expect(screen.getByRole('button', { name: 'Move vip up' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move vip down' })).toBeDisabled()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
@@ -207,7 +209,9 @@ describe('group settings workspace', () => {
     )
     expect(screen.getByText('Not in pricing table')).toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(JSON.parse(onSave.mock.calls[0][0].AutoGroups)).toEqual([
       'vip',
@@ -249,7 +253,9 @@ describe('group settings workspace', () => {
       { target: { value: '0' } }
     )
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() =>
       expect(
         screen.getByRole('tab', { name: 'Auto group order' })
@@ -289,6 +295,58 @@ describe('group settings workspace', () => {
     expect(screen.getByText('No auto groups configured')).toBeVisible()
   })
 
+  it('keeps a group description when user selectable is turned off and back on', async () => {
+    const user = userEvent.setup()
+    render(<Fixture />)
+    const vipName = screen.getByDisplayValue('vip')
+    const vipRow = vipName.closest('tr')
+    expect(vipRow).not.toBeNull()
+    const checkbox = within(vipRow as HTMLElement).getByRole('checkbox', {
+      name: 'User selectable',
+    })
+    await user.click(checkbox)
+    expect(
+      within(vipRow as HTMLElement).queryByRole('textbox', {
+        name: 'Group description',
+      })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', {
+        name: 'Selectable groups',
+      }).value
+    ).toContain('Premium access')
+    await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
+    await user.click(
+      within(
+        screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+      ).getByRole('checkbox', { name: 'User selectable' })
+    )
+    expect(
+      within(
+        screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+      ).getByRole('textbox', { name: 'Group description' })
+    ).toHaveValue('Premium access')
+
+    await user.click(
+      within(
+        screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+      ).getByRole('checkbox', { name: 'User selectable' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
+    await user.click(
+      within(
+        screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+      ).getByRole('checkbox', { name: 'User selectable' })
+    )
+    expect(
+      within(
+        screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+      ).getByRole('textbox', { name: 'Group description' })
+    ).toHaveValue('Premium access')
+  })
+
   it('preserves pricing edits when switching between visual and JSON editors', async () => {
     const user = userEvent.setup()
     render(<Fixture />)
@@ -304,5 +362,33 @@ describe('group settings workspace', () => {
     expect(
       screen.getAllByRole('textbox', { name: 'Group description' })[1]
     ).toHaveValue('Updated description')
+  })
+
+  it('preserves an explicitly cleared JSON description after switching to visual and editing', async () => {
+    const user = userEvent.setup()
+    render(<Fixture />)
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    fireEvent.input(
+      screen.getByRole('textbox', { name: 'Selectable groups' }),
+      {
+        target: { value: '{"default":"Standard access","vip":""}' },
+      }
+    )
+    await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
+    const row = screen.getByDisplayValue('vip').closest('tr') as HTMLElement
+    expect(
+      within(row).getByRole('textbox', { name: 'Group description' })
+    ).toHaveValue('')
+    fireEvent.change(within(row).getByRole('spinbutton', { name: 'Ratio' }), {
+      target: { value: '0.5' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    expect(
+      JSON.parse(
+        screen.getByRole<HTMLTextAreaElement>('textbox', {
+          name: 'Selectable groups',
+        }).value
+      )
+    ).toEqual({ default: 'Standard access', vip: '' })
   })
 })

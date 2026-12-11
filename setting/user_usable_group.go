@@ -2,11 +2,17 @@ package setting
 
 import (
 	"encoding/json"
-	"maps"
+	"strings"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 )
+
+// PreservedGroupDescriptionPrefix marks a description kept for a group that is
+// not currently user-selectable. The group name follows the prefix. Those
+// entries stay out of the selectable list until an administrator turns the
+// group back on.
+const PreservedGroupDescriptionPrefix = "#preserved-desc:"
 
 // The default descriptions are English source keys that the web console
 // translates; descriptions an administrator saves are shown as written.
@@ -21,7 +27,12 @@ func GetUserUsableGroupsCopy() map[string]string {
 	defer userUsableGroupsMutex.RUnlock()
 
 	copyUserUsableGroups := make(map[string]string)
-	maps.Copy(copyUserUsableGroups, userUsableGroups)
+	for name, desc := range userUsableGroups {
+		if strings.HasPrefix(name, PreservedGroupDescriptionPrefix) {
+			continue
+		}
+		copyUserUsableGroups[name] = desc
+	}
 	return copyUserUsableGroups
 }
 

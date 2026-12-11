@@ -24,6 +24,11 @@ func GetUserVerificationState(userID int) (*UserVerificationState, error) {
 	return getUserVerificationState(DB, userID, false)
 }
 
+// GetUserVerificationStateWithTx holds the user lock through the caller's action.
+func GetUserVerificationStateWithTx(tx *gorm.DB, userID int) (*UserVerificationState, error) {
+	return getUserVerificationState(tx, userID, true)
+}
+
 func getUserVerificationState(tx *gorm.DB, userID int, forUpdate bool) (*UserVerificationState, error) {
 	if userID <= 0 {
 		return nil, ErrUserSessionInvalid

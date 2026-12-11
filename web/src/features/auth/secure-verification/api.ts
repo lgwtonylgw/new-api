@@ -24,9 +24,8 @@ import {
   authRequestOptions,
   authResult,
 } from '@/lib/secure-verification'
-import type { AuthBundle } from '@/stores/auth-store'
 
-import { createOAuthAuthorization } from '../api'
+import { createOAuthAuthorization, isOAuthRegistrationChallenge } from '../api'
 import { openOAuthPopup } from '../lib/oauth-popup'
 import { encryptPassword } from '../lib/password-encryption'
 import {
@@ -43,6 +42,7 @@ import type { SystemStatus } from '../types'
 import type {
   SecurityProof,
   LoginChallenge,
+  LoginVerificationResult,
   SecurityProofScope,
   VerificationInput,
   VerificationOperation,
@@ -138,7 +138,7 @@ export async function verifyLogin(
   challenge: LoginChallenge,
   signal: AbortSignal,
   onDomains?: (domains: PasskeyDomains) => void
-): Promise<AuthBundle> {
+): Promise<LoginVerificationResult> {
   if (challenge.expires_at * 1000 <= Date.now()) {
     throw new AuthOperationError(
       'Login flow expired. Please sign in again.',
@@ -187,7 +187,9 @@ export async function verifyLogin(
       )
     )
     signal.throwIfAborted()
-    if (!isAuthBundle(result)) throw new AuthOperationError('Login failed')
+    if (!isAuthBundle(result) && !isOAuthRegistrationChallenge(result)) {
+      throw new AuthOperationError('Login failed')
+    }
     rememberPasskeyRPID(passkey.rpID)
   } else {
     throw new AuthOperationError(
@@ -195,7 +197,9 @@ export async function verifyLogin(
     )
   }
   signal.throwIfAborted()
-  if (!isAuthBundle(result)) throw new AuthOperationError('Login failed')
+  if (!isAuthBundle(result) && !isOAuthRegistrationChallenge(result)) {
+    throw new AuthOperationError('Login failed')
+  }
   return result
 }
 
