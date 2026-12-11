@@ -228,6 +228,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	}
 
 	sendStreamResult := func(result relayconvert.ResponseResult) bool {
+		if c.Request.Context().Err() != nil {
+			return true
+		}
 		switch value := result.Value.(type) {
 		case dto.ChatCompletionsStreamResponse:
 			if len(value.Choices) == 0 && value.Usage == nil {
@@ -268,7 +271,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 
-	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+	helper.StreamScannerHandlerForBilling(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if streamErr != nil {
 			stopStream(sr, streamErr)
 			return
@@ -307,6 +310,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 		for _, result := range results {
 			if !sendStreamResult(result) {
+				if c.Request.Context().Err() != nil {
+					return
+				}
 				stopStream(sr, streamErr)
 				return
 			}
@@ -357,8 +363,13 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	if usage == nil || usage.TotalTokens == 0 {
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		state.SetUsage(usage)
+	} else if usage.CompletionTokens == 0 && usage.OutputTokens == 0 && state.UsageText() != "" {
+		estimate := service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, usage.PromptTokens)
+		usage.CompletionTokens = estimate.CompletionTokens
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
 	}
-	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+	if c.Request.Context().Err() != nil || info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		return usage, nil
 	}
 

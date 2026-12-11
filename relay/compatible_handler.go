@@ -57,8 +57,10 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	if !info.SupportStreamOptions || !lo.FromPtrOr(request.Stream, false) {
 		request.StreamOptions = nil
 	} else {
-		// 如果支持StreamOptions，且请求中没有设置StreamOptions，根据配置文件设置StreamOptions
-		if constant.ForceStreamOption {
+		// Request usage on supported OpenAI-compatible streams for settlement,
+		// while retaining the downstream's requested response format above.
+		if constant.ForceStreamOption || info.ChannelType == constant.ChannelTypeOpenAI ||
+			info.ChannelType == constant.ChannelTypeAzure || info.ChannelType == constant.ChannelTypeAdvancedCustom {
 			request.StreamOptions = &dto.StreamOptions{
 				IncludeUsage: true,
 			}

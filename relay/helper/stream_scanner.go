@@ -119,6 +119,16 @@ func (w *streamResponseWriter) Unwrap() http.ResponseWriter {
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
+	streamScannerHandler(c, resp, info, false, dataHandler)
+}
+
+// StreamScannerHandlerForBilling keeps reading a disconnected chat stream so
+// its final upstream usage can be settled.
+func StreamScannerHandlerForBilling(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
+	streamScannerHandler(c, resp, info, true, dataHandler)
+}
+
+func streamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, finishForBilling bool, dataHandler func(data string, sr *StreamResult)) {
 
 	if resp == nil || dataHandler == nil {
 		return
@@ -345,17 +355,36 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	})
 
 	// 主循环等待完成或超时
-	select {
-	case <-ticker.C:
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
-	case <-stopChan:
-		// EndReason already set by the goroutine that triggered stopChan
-	case <-c.Request.Context().Done():
-		// 客户端断开：立即 cleanup 关闭上游 resp.Body，解除 scanner 阻塞并让上游停止生成，
-		// 避免为已放弃的请求继续消费上游 token。
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
-	}
+	clientDone := c.Request.Context().Done()
+	var billingTimer *time.Timer
+	var billingDeadline <-chan time.Time
+	defer func() {
+		if billingTimer != nil {
+			billingTimer.Stop()
+		}
+	}()
 
+waitForStream:
+	for {
+		select {
+		case <-ticker.C:
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
+			break waitForStream
+		case <-billingDeadline:
+			break waitForStream
+		case <-stopChan:
+			// EndReason already set by the goroutine that triggered stopChan.
+			break waitForStream
+		case <-clientDone:
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+			if !finishForBilling {
+				break waitForStream
+			}
+			clientDone = nil
+			billingTimer = time.NewTimer(streamingTimeout)
+			billingDeadline = billingTimer.C
+		}
+	}
 	cleanup()
 	// All stream goroutines have joined. Done from a successfully delivered
 	// protocol completion can now correct a cancellation that won while its

@@ -428,6 +428,43 @@ func TestPlaygroundOpenAIChatRejectsAnEmptyStreamBeforeSettlement(t *testing.T) 
 	}
 }
 
+func TestChatStreamBillsUpstreamUsageAfterClientDisconnect(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":42,\"total_tokens\":52}}\n\n" +
+		"data: [DONE]\n\n"
+	c, recorder, resp, info := newImageTestContext(t, body, "text/event-stream", true)
+	info.RelayFormat = types.RelayFormatOpenAI
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	cancel()
+	c.Request = c.Request.WithContext(ctx)
+
+	usage, err := OaiStreamHandler(c, info, resp)
+	require.Nil(t, err)
+	require.Equal(t, 42, usage.CompletionTokens)
+	assert.Equal(t, 10, usage.PromptTokens)
+	assert.Empty(t, recorder.Body.String())
+}
+
+func TestChatStreamUsesReportedOutputTokensBeforeEstimate(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"output_tokens\":42,\"total_tokens\":52}}\n\n" +
+		"data: [DONE]\n\n"
+	c, _, resp, info := newImageTestContext(t, body, "text/event-stream", true)
+	info.RelayFormat = types.RelayFormatOpenAI
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	usage, err := OaiStreamHandler(c, info, resp)
+	require.Nil(t, err)
+	assert.Equal(t, 42, usage.CompletionTokens)
+	assert.Equal(t, 52, usage.TotalTokens)
+}
+
 // TestOpenaiImageStreamHandlerClientDisconnectRaisesCount covers the other
 // direction of the abort guard: when completed events already exceed the
 // recorded n, the higher actual count is billed even though the client aborted.
