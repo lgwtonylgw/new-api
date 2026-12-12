@@ -303,6 +303,25 @@ describe('expression price summaries', () => {
 })
 
 describe('task dynamic pricing', () => {
+  test('summarizes fixed per-request tiers for models with task usage schemas', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", fixed(0.45))',
+      billing_usage_schema: {
+        seconds: { type: 'number', unit: 'second' },
+        resolution: { enum: ['768P', '2K'] },
+      },
+    })
+
+    const summary = getDynamicPricingSummary(model, summaryOptions)
+
+    assert.ok(summary)
+    assert.equal(summary.isTaskUsage, false)
+    assert.equal(summary.isSpecialExpression, false)
+    assert.equal(summary.primaryEntries[0]?.unit, 'request')
+    assert.equal(summary.primaryEntries[0]?.value, 0.45)
+  })
+
   test('treats task coefficients as dollars per unit without a token divisor', () => {
     const model = pricingModel({
       billing_mode: 'tiered_expr',

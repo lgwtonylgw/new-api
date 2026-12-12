@@ -261,10 +261,20 @@ export function getDynamicPricingTiers(
   const { billingExpr } = splitBillingExprAndRequestRules(
     model.billing_expr || ''
   )
+  const tiers = parseTiersFromExpr(billingExpr)
   if (isTaskUsagePricingModel(model)) {
+    // Video/task models can also use a plain fixed per-request expression.
+    // Keep those tiers on the standard pricing path so summaries and lists
+    // display the request price instead of treating them as unknown task rules.
+    if (
+      tiers.length > 0 &&
+      tiers.every((tier) => tier.billingUnit === 'request')
+    ) {
+      return tiers
+    }
     return getTaskPricingDisplayTiers(billingExpr, model.billing_usage_schema)
   }
-  return parseTiersFromExpr(billingExpr)
+  return tiers
 }
 
 export function hasDynamicRequestRules(model: PricingModel): boolean {
@@ -508,7 +518,14 @@ export function getDynamicPricingSummary(
   if (!isDynamicPricingModel(model)) return null
 
   const tiers = getDynamicPricingTiers(model)
-  const isTaskUsage = isTaskUsagePricingModel(model)
+  const isTaskUsage =
+    isTaskUsagePricingModel(model) &&
+    !(
+      tiers.length > 0 &&
+      tiers.every(
+        (item) => !isTaskPricingTier(item) && item.billingUnit === 'request'
+      )
+    )
   const baseExpression = splitBillingExprAndRequestRules(
     model.billing_expr || ''
   ).billingExpr
