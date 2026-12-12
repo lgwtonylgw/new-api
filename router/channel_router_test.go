@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,33 @@ func TestChannelStatusRoutesRegisterWithoutConflict(t *testing.T) {
 	require.NotPanics(t, func() {
 		registerChannelRoutes(api)
 	})
+}
+
+func TestChannelDirectoriesUseAdminAuthenticationWithoutExtraPermissions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	registerChannelRoutes(engine.Group("/api"))
+	for _, route := range []struct {
+		method string
+		path   string
+		url    string
+	}{
+		{http.MethodGet, "/directories", "/directories"},
+		{http.MethodPost, "/directories", "/directories"},
+		{http.MethodPut, "/directories/:directory_id", "/directories/1"},
+		{http.MethodDelete, "/directories/:directory_id", "/directories/1"},
+		{http.MethodPut, "/directory", "/directory"},
+	} {
+		t.Run(route.method+route.path, func(t *testing.T) {
+			rule, ok := middleware.AccessTokenRouteRule(route.method + " /api/channel" + route.path)
+			require.True(t, ok)
+			assert.Equal(t, "any", rule.Kind())
+			assert.Empty(t, rule.Scope())
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(route.method, "/api/channel"+route.url, nil))
+			assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+		})
+	}
 }
 
 func assertChannelRoutePermission(t *testing.T, method string, path string, permission authz.Permission, handler any) {

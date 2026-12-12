@@ -452,6 +452,32 @@ test('creating a channel sends the selected directory in the create request', as
   )
 })
 
+test('creating a channel without routing permission still offers the directory selector', async () => {
+  useAuthStore.setState({
+    auth: {
+      ...originalAuth,
+      user: {
+        id: 2,
+        username: 'admin',
+        role: ROLE.ADMIN,
+        permissions: {
+          admin_permissions: { channel: { sensitive_write: true } },
+        },
+      },
+    },
+  })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+
+  await user.click(screen.getByRole('option', { name: /^OpenAI / }))
+  const directory = screen.getByRole('combobox', { name: 'Channel directory' })
+  expect(directory).toBeVisible()
+  await user.click(directory)
+  await user.click(await screen.findByRole('option', { name: 'SuperGPT' }))
+  expect(directory).toHaveTextContent('SuperGPT')
+  expect(api.get).toHaveBeenCalledWith('/api/channel/directories')
+})
+
 test('selecting a plugin opens a prefilled channel and creates its explicit binding', async () => {
   const post = vi
     .spyOn(api, 'post')

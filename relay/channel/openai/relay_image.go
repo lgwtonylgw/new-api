@@ -48,6 +48,7 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 	info.UpdateImageCount(imageCount)
 
 	// 写入新的 response body
+	info.ObserveUpstreamCostJSON(responseBody)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	normalizeOpenAIUsage(&usageResp.Usage)
@@ -301,6 +302,7 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	}
 	info.UpdateImageCount(imageCount)
 	normalizeOpenAIUsage(&usageResp.Usage)
+	info.ObserveUpstreamCostJSON(responseBody)
 	applyUsagePostProcessing(info, &usageResp.Usage, responseBody)
 
 	info.SetFirstResponseTime()

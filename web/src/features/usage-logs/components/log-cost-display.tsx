@@ -32,7 +32,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import { hasToolSurcharge } from '../lib/format'
 import type { LogOtherData } from '../types'
@@ -41,6 +43,7 @@ interface LogCostDisplayProps {
   quota: number
   other: LogOtherData | null
   showBillingSource?: boolean
+  showUpstreamCost?: boolean
 }
 
 function ToolSurchargeMarker() {
@@ -85,6 +88,18 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
   const quota = isSubscription
     ? (props.other?.subscription_consumed ?? props.quota)
     : props.quota
+  const upstreamCost = props.other?.admin_info?.upstream_cost_usd
+  const hasUpstreamCost =
+    props.showUpstreamCost &&
+    typeof upstreamCost === 'number' &&
+    Number.isFinite(upstreamCost) &&
+    upstreamCost >= 0
+  const loss = props.other?.admin_info?.upstream_loss_usd
+  const hasLoss =
+    hasUpstreamCost &&
+    typeof loss === 'number' &&
+    Number.isFinite(loss) &&
+    loss > 0
   let source: string | undefined
 
   // A log billed to a subscription always names its funding source: that
@@ -102,39 +117,68 @@ export function LogCostDisplay(props: LogCostDisplayProps) {
 
   return (
     <TooltipProvider>
-      <div className='inline-flex w-fit items-center gap-1.5'>
-        <StatusBadge
-          type='badge'
-          variant='neutral'
-          size='lg'
-          copyable={false}
-          className='border-border/80 bg-muted/60 text-foreground rounded-md border font-semibold tabular-nums'
-        >
-          {source ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span
-                    className='inline-flex shrink-0 cursor-help'
-                    role='img'
-                    aria-label={source}
-                    tabIndex={0}
-                  >
-                    <HugeiconsIcon
-                      icon={isSubscription ? CrownIcon : Wallet01Icon}
-                      className='size-3.5'
-                      strokeWidth={2}
-                      aria-hidden='true'
-                    />
-                  </span>
-                }
-              />
-              <TooltipContent>{source}</TooltipContent>
-            </Tooltip>
-          ) : null}
-          <span className='whitespace-nowrap'>{formatLogQuota(quota)}</span>
-        </StatusBadge>
-        {showToolSurcharge ? <ToolSurchargeMarker /> : null}
+      <div
+        className={cn(
+          'inline-flex w-fit gap-1.5',
+          hasUpstreamCost ? 'flex-col items-start' : 'items-center'
+        )}
+      >
+        <div className='inline-flex items-center gap-1.5'>
+          <StatusBadge
+            type='badge'
+            variant='neutral'
+            size='lg'
+            copyable={false}
+            className='border-border/80 bg-muted/60 text-foreground rounded-md border font-semibold tabular-nums'
+          >
+            {source ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className='inline-flex shrink-0 cursor-help'
+                      role='img'
+                      aria-label={source}
+                      tabIndex={0}
+                    >
+                      <HugeiconsIcon
+                        icon={isSubscription ? CrownIcon : Wallet01Icon}
+                        className='size-3.5'
+                        strokeWidth={2}
+                        aria-hidden='true'
+                      />
+                    </span>
+                  }
+                />
+                <TooltipContent>{source}</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <span className='whitespace-nowrap'>{formatLogQuota(quota)}</span>
+          </StatusBadge>
+          {showToolSurcharge ? <ToolSurchargeMarker /> : null}
+        </div>
+        {hasUpstreamCost ? (
+          <span className='text-muted-foreground text-xs whitespace-nowrap tabular-nums'>
+            {t('Upstream cost {{cost}}', {
+              cost: formatCurrencyFromUSD(upstreamCost, {
+                digitsLarge: 4,
+                digitsSmall: 6,
+                abbreviate: false,
+              }),
+            })}
+          </span>
+        ) : null}
+        {hasLoss ? (
+          <Badge variant='destructive' className='tabular-nums'>
+            {t('Loss {{amount}}', {
+              amount: formatCurrencyFromUSD(loss, {
+                digitsLarge: 4,
+                digitsSmall: 6,
+                abbreviate: false,
+              }),
+            })}
+          </Badge>
+        ) : null}
       </div>
     </TooltipProvider>
   )

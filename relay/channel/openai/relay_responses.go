@@ -58,6 +58,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	}
 	info.ApplyVendorToolUsage(responseBody)
 	info.ObserveUpstreamCreditsJSON(responseBody)
+	info.ObserveUpstreamCostJSON(responseBody)
 
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}
 	for i := range responsesResponse.Output {

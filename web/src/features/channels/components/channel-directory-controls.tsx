@@ -29,8 +29,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { hasPermission } from '@/lib/admin-permissions'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { useChannelDirectories } from '../hooks/use-channel-directories'
 import { ChannelDirectoryManager } from './dialogs/channel-directory-dialogs'
@@ -42,9 +40,7 @@ export function ChannelDirectoryControls() {
   const { directory } = route.useSearch()
   const navigate = route.useNavigate()
   const [showManager, setShowManager] = useState(false)
-  const user = useAuthStore((s) => s.auth.user)
   const { data: directories = [], isError } = useChannelDirectories()
-  const canManage = hasPermission(user, 'channel', 'write')
 
   function selectDirectory(id?: number) {
     void navigate({
@@ -91,18 +87,16 @@ export function ChannelDirectoryControls() {
           )}
         </SelectContent>
       </Select>
-      {canManage && (
-        <Button
-          variant='outline'
-          size='icon'
-          title={t('Manage channel directories')}
-          aria-label={t('Manage channel directories')}
-          onClick={() => setShowManager(true)}
-        >
-          <FolderCog className='size-4' />
-        </Button>
-      )}
-      {canManage && showManager && (
+      <Button
+        variant='outline'
+        size='icon'
+        title={t('Manage channel directories')}
+        aria-label={t('Manage channel directories')}
+        onClick={() => setShowManager(true)}
+      >
+        <FolderCog className='size-4' />
+      </Button>
+      {showManager && (
         <ChannelDirectoryManager
           onClose={() => setShowManager(false)}
           onDeleted={(id) => {

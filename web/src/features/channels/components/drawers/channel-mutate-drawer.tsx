@@ -454,11 +454,6 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
     ADMIN_PERMISSION_ACTIONS.OPERATE
   )
-  const canAssignDirectory = hasPermission(
-    currentUser,
-    ADMIN_PERMISSION_RESOURCES.CHANNEL,
-    ADMIN_PERMISSION_ACTIONS.WRITE
-  )
   const canBindTaskPlugin = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.TASK_PLUGIN,
@@ -589,7 +584,7 @@ export function ChannelMutateDrawer({
   })
 
   const directories = useChannelDirectories(
-    open && !isEditing && !showProviderPicker && canAssignDirectory
+    open && !isEditing && !showProviderPicker
   )
 
   // Fetch available groups
@@ -2651,7 +2646,7 @@ export function ChannelMutateDrawer({
           />
         </div>
 
-        {!isEditing && canAssignDirectory && (
+        {!isEditing && (
           <FormField
             control={form.control}
             name='directory_id'

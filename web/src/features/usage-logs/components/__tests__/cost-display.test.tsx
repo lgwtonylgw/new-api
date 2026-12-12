@@ -45,6 +45,8 @@ describe('log cost display', () => {
       Subscription: 'Subscription',
       Wallet: 'Wallet',
       'Includes tool-call surcharge': 'Includes tool-call surcharge',
+      'Upstream cost {{cost}}': 'Upstream cost {{cost}}',
+      'Loss {{amount}}': 'Loss {{amount}}',
     })
   })
 
@@ -115,7 +117,9 @@ describe('log cost display', () => {
 
     expect(screen.getByText('$0.025')).toBeVisible()
     expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
-    expect(screen.queryByRole('img', { name: 'Wallet' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('img', { name: 'Wallet' })
+    ).not.toBeInTheDocument()
   })
 
   test('keeps legacy cost visible without inventing a funding source', () => {
@@ -125,6 +129,100 @@ describe('log cost display', () => {
     expect(screen.queryByText('Wallet')).not.toBeInTheDocument()
     expect(screen.queryByText('Subscription')).not.toBeInTheDocument()
     expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  test('shows the reported upstream cost and highlights a recorded loss for administrators', () => {
+    renderCost({
+      quota: 5000,
+      other: {
+        admin_info: { upstream_cost_usd: 0.03, upstream_loss_usd: 0.02 },
+      },
+      showUpstreamCost: true,
+    })
+
+    expect(screen.getByText('$0.01')).toBeVisible()
+    expect(screen.getByText('Upstream cost $0.03')).toBeVisible()
+    expect(screen.getByText('Loss $0.02')).toHaveAttribute(
+      'data-variant',
+      'destructive'
+    )
+  })
+
+  test.each([undefined, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    'omits absent or invalid upstream cost %s',
+    (cost) => {
+      renderCost({
+        quota: 5000,
+        other: { admin_info: { upstream_cost_usd: cost } },
+        showUpstreamCost: true,
+      })
+
+      expect(screen.getByText('$0.01')).toBeVisible()
+      expect(screen.queryByText(/Upstream cost/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Loss/)).not.toBeInTheDocument()
+    }
+  )
+
+  test('preserves an explicit zero cost without a loss marker', () => {
+    renderCost({
+      quota: 5000,
+      other: { admin_info: { upstream_cost_usd: 0, upstream_loss_usd: 0 } },
+      showUpstreamCost: true,
+    })
+
+    expect(screen.getByText('Upstream cost $0')).toBeVisible()
+    expect(screen.queryByText(/Loss/)).not.toBeInTheDocument()
+  })
+
+  test('shows a break-even upstream cost without highlighting a loss', () => {
+    renderCost({
+      quota: 5000,
+      other: { admin_info: { upstream_cost_usd: 0.01, upstream_loss_usd: 0 } },
+      showUpstreamCost: true,
+    })
+
+    expect(screen.getByText('Upstream cost $0.01')).toBeVisible()
+    expect(screen.queryByText(/Loss/)).not.toBeInTheDocument()
+  })
+
+  test('requires administrator display access even when cost metadata is present', () => {
+    renderCost({
+      quota: 5000,
+      other: {
+        admin_info: { upstream_cost_usd: 0.03, upstream_loss_usd: 0.02 },
+      },
+    })
+
+    expect(screen.queryByText(/Upstream cost/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Loss/)).not.toBeInTheDocument()
+  })
+
+  test('uses recorded loss alongside subscription consumption and configured currency', () => {
+    const initial = useSystemConfigStore.getInitialState()
+    useSystemConfigStore.setState({
+      config: {
+        ...initial.config,
+        currency: {
+          ...initial.config.currency,
+          quotaDisplayType: 'CNY',
+          usdExchangeRate: 7,
+        },
+      },
+    })
+    renderCost({
+      quota: 5000,
+      other: {
+        billing_source: 'subscription',
+        subscription_consumed: 12500,
+        admin_info: { upstream_cost_usd: 0.03, upstream_loss_usd: 0.005 },
+      },
+      showUpstreamCost: true,
+    })
+
+    expect(screen.getByText('¥0.175')).toBeVisible()
+    expect(screen.getByText('Upstream cost ¥0.21')).toBeVisible()
+    expect(screen.getByText('Loss ¥0.035')).toBeVisible()
+    expect(screen.getByRole('img', { name: 'Subscription' })).toBeVisible()
   })
 
   test('keeps a large amount unabridged in a single-line cost bubble', () => {

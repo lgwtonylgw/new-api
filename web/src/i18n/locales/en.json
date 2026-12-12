@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Upstream cost {{cost}}": "Upstream cost {{cost}}",
+    "Loss {{amount}}": "Loss {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "The channel request enables tools or web search. Cost comparison requires a text-only request.",
     "Channel directory": "Channel directory",
     "All directories": "All directories",

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Upstream cost {{cost}}": "Стоимость у провайдера {{cost}}",
+    "Loss {{amount}}": "Убыток {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "В запросе канала включены инструменты или веб-поиск. Для сравнения стоимости нужен текстовый запрос.",
     "360": "360",
     "1000": "1000",

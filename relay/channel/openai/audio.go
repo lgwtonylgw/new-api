@@ -122,6 +122,7 @@ func OpenaiSTTHandler(c *gin.Context, resp *http.Response, info *relaycommon.Rel
 		return types.NewOpenAIError(err, types.ErrorCodeReadResponseBodyFailed, http.StatusInternalServerError), nil
 	}
 	// 写入新的 response body
+	info.ObserveUpstreamCostJSON(responseBody)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	var responseData struct {

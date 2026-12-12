@@ -41,6 +41,12 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 	channelRoute := apiRouter.Group("/channel")
 	channelRoute.Use(middleware.AdminAuth())
 
+	channelRoute.GET("/directories", controller.ListChannelDirectories)
+	channelRoute.POST("/directories", controller.SaveChannelDirectory)
+	channelRoute.PUT("/directories/:directory_id", controller.SaveChannelDirectory)
+	channelRoute.DELETE("/directories/:directory_id", controller.DeleteChannelDirectory)
+	channelRoute.PUT("/directory", controller.MoveChannelsToDirectory)
+
 	channelRoute.POST("/:id/key",
 		middleware.RootAuth(),
 		middleware.CriticalRateLimit(),
@@ -59,11 +65,6 @@ var channelPermissionRoutes = []permissionRoute{
 	{method: http.MethodPost, path: "/priority/reorder", permission: authz.ChannelWrite, handler: controller.ReorderChannelPriority},
 	{method: http.MethodGet, path: "/", permission: authz.ChannelRead, handler: controller.GetAllChannels},
 	{method: http.MethodGet, path: "/search", permission: authz.ChannelRead, handler: controller.SearchChannels},
-	{method: http.MethodGet, path: "/directories", permission: authz.ChannelRead, handler: controller.ListChannelDirectories},
-	{method: http.MethodPost, path: "/directories", permission: authz.ChannelWrite, handler: controller.SaveChannelDirectory},
-	{method: http.MethodPut, path: "/directories/:directory_id", permission: authz.ChannelWrite, handler: controller.SaveChannelDirectory},
-	{method: http.MethodDelete, path: "/directories/:directory_id", permission: authz.ChannelWrite, handler: controller.DeleteChannelDirectory},
-	{method: http.MethodPut, path: "/directory", permission: authz.ChannelWrite, handler: controller.MoveChannelsToDirectory},
 	{method: http.MethodGet, path: "/models", permission: authz.ChannelRead, handler: controller.ChannelListModels},
 	{method: http.MethodGet, path: "/default_base_urls", permission: authz.ChannelRead, handler: controller.GetChannelDefaultBaseURLs},
 	{method: http.MethodGet, path: "/models_enabled", permission: authz.ChannelRead, handler: controller.EnabledListModels},

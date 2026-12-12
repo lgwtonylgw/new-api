@@ -3,10 +3,13 @@ package model
 import (
 	"encoding/json"
 	"maps"
+	"math"
+	"math/big"
 	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -106,6 +109,32 @@ func (o *LogOther) MergeAdmin(values map[string]any) {
 	for key, value := range values {
 		o.SetAdmin(key, value)
 	}
+}
+
+// setUpstreamLoss compares the reported USD cost with the settled user charge.
+// Persist the comparison so later quota conversion settings cannot change it.
+func (o *LogOther) setUpstreamLoss(quota int) {
+	if o == nil {
+		return
+	}
+	cost, ok := o.adminInfo["upstream_cost_usd"].(float64)
+	unit := common.QuotaPerUnit
+	if !ok || cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) || unit <= 0 || math.IsNaN(unit) || math.IsInf(unit, 0) {
+		return
+	}
+	if o.public["billing_source"] == "subscription" {
+		if consumed, ok := o.public["subscription_consumed"].(int); ok && consumed >= 0 {
+			quota = consumed
+		}
+	}
+	// Compare in quota units before division to avoid floating-point and
+	// decimal division rounding turning a break-even request into a loss.
+	lossQuota := decimal.NewFromFloat(cost).Mul(decimal.NewFromFloat(unit)).Sub(decimal.NewFromInt(int64(max(0, quota))))
+	loss := 0.0
+	if lossQuota.IsPositive() {
+		loss, _ = new(big.Rat).Quo(lossQuota.Rat(), decimal.NewFromFloat(unit).Rat()).Float64()
+	}
+	o.SetAdmin("upstream_loss_usd", loss)
 }
 
 func (o *LogOther) SetRoot(key string, value any) bool {

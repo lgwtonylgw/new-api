@@ -791,20 +791,6 @@ func AddChannel(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid channel directory")
 			return
 		}
-		if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelWrite) {
-			c.JSON(http.StatusForbidden, gin.H{
-				"success": false,
-				"message": "No permission to perform this action",
-			})
-			return
-		}
-		scope := service.AccessTokenScopeOf(authz.ChannelWrite)
-		if c.GetInt("access_token_id") > 0 && !service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), scope) {
-			common.ApiErrorStatus(c, http.StatusForbidden,
-				common.NewMessage("The access token lacks the required permission: {{scope}}", map[string]any{"scope": scope}),
-				gin.H{"code": "ACCESS_TOKEN_SCOPE_DENIED"})
-			return
-		}
 	}
 
 	addChannelRequest.Channel.CreatedTime = common.GetTimestamp()

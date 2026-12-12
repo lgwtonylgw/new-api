@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAddChannelDirectoryChecksTokenScopeAndRefreshesPricing(t *testing.T) {
+func TestAddChannelDirectoryAcceptsCreateScopeAndRefreshesPricing(t *testing.T) {
 	setupTaskPluginBindChannelTest(t)
 	previousMemoryCacheEnabled := common.MemoryCacheEnabled
 	common.MemoryCacheEnabled = false
@@ -35,47 +35,28 @@ func TestAddChannelDirectoryChecksTokenScopeAndRefreshesPricing(t *testing.T) {
 
 	const modelName = "first-relay-model"
 	createScope := service.AccessTokenScopeOf(authz.ChannelSensitiveWrite)
-	writeScope := service.AccessTokenScopeOf(authz.ChannelWrite)
-	for _, tc := range []struct {
-		name       string
-		scopes     []string
-		wantStatus int
-	}{
-		{name: "create scope alone cannot assign a directory", scopes: []string{createScope}, wantStatus: http.StatusForbidden},
-		{name: "both scopes can create and assign a directory", scopes: []string{createScope, writeScope}, wantStatus: http.StatusOK},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Set("id", 1)
-			ctx.Set("role", common.RoleRootUser)
-			ctx.Set("access_token_id", 1)
-			ctx.Set("access_token_scopes", tc.scopes)
-			body := fmt.Sprintf(`{"mode":"single","channel":{"type":%d,"name":"Example relay channel","key":"fixture-key","models":%q,"group":"default","directory_id":%d}}`,
-				constant.ChannelTypeOpenAI, modelName, directory.Id)
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/", strings.NewReader(body))
-			ctx.Request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Set("id", 1)
+	ctx.Set("role", common.RoleRootUser)
+	ctx.Set("access_token_id", 1)
+	ctx.Set("access_token_scopes", []string{createScope})
+	body := fmt.Sprintf(`{"mode":"single","channel":{"type":%d,"name":"Example relay channel","key":"fixture-key","models":%q,"group":"default","directory_id":%d}}`,
+		constant.ChannelTypeOpenAI, modelName, directory.Id)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/", strings.NewReader(body))
+	ctx.Request.Header.Set("Content-Type", "application/json")
 
-			AddChannel(ctx)
+	AddChannel(ctx)
 
-			require.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
-			if tc.wantStatus == http.StatusForbidden {
-				assert.Contains(t, recorder.Body.String(), `"code":"ACCESS_TOKEN_SCOPE_DENIED"`)
-				var count int64
-				require.NoError(t, model.DB.Model(&model.Channel{}).Count(&count).Error)
-				assert.Zero(t, count)
-				return
-			}
-			require.Contains(t, recorder.Body.String(), `"success":true`)
-			var channel model.Channel
-			require.NoError(t, model.DB.First(&channel).Error)
-			require.NotNil(t, channel.DirectoryID)
-			assert.Equal(t, directory.Id, *channel.DirectoryID)
-			pricing := model.GetPricing()
-			require.Len(t, pricing, 1)
-			assert.Equal(t, modelName, pricing[0].ModelName)
-		})
-	}
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Contains(t, recorder.Body.String(), `"success":true`)
+	var channel model.Channel
+	require.NoError(t, model.DB.First(&channel).Error)
+	require.NotNil(t, channel.DirectoryID)
+	assert.Equal(t, directory.Id, *channel.DirectoryID)
+	pricing := model.GetPricing()
+	require.Len(t, pricing, 1)
+	assert.Equal(t, modelName, pricing[0].ModelName)
 }
 
 func TestChannelHasSensitiveChanges(t *testing.T) {

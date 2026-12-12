@@ -319,6 +319,7 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 	info.ApplyVendorToolUsage(responseBody)
 	info.ObserveUpstreamCreditsJSON(responseBody)
+	info.ObserveUpstreamCostJSON(responseBody)
 
 	forceFormat := false
 	if info.ChannelSetting.ForceFormat {

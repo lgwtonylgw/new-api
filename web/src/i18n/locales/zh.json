@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Upstream cost {{cost}}": "上游成本 {{cost}}",
+    "Loss {{amount}}": "亏损 {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "该渠道的请求启用了工具或联网搜索。成本对比仅支持纯文本请求。",
     "Channel directory": "渠道目录",
     "All directories": "全部目录",

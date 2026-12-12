@@ -37,6 +37,7 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	info.ObserveResponseModel(chatResp.Model)
 	info.ObserveUpstreamCreditsJSON(body)
+	info.ObserveUpstreamCostJSON(body)
 	if responseID := helper.GetResponseID(c); responseID != "" {
 		chatResp.Id = responseID
 	}

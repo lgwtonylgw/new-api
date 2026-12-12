@@ -320,16 +320,14 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
           <DropdownMenuSeparator />
 
-          {hasPermission(currentUser, 'channel', 'write') && (
-            <DropdownMenuItem
-              onClick={() => {
-                setCurrentRow(channel)
-                setOpen('move-to-directory')
-              }}
-            >
-              {t('Move to directory')}
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            onClick={() => {
+              setCurrentRow(channel)
+              setOpen('move-to-directory')
+            }}
+          >
+            {t('Move to directory')}
+          </DropdownMenuItem>
 
           {/* Copy Channel */}
           <DropdownMenuItem

@@ -112,6 +112,32 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
   )
 }
 
+it.each([true, false])(
+  'shows upstream cost and loss on mobile with administrator access %s',
+  (admin) => {
+    renderLogs({
+      admin,
+      logs: [
+        {
+          ...log,
+          quota: 5000,
+          other: JSON.stringify({
+            admin_info: { upstream_cost_usd: 0.03, upstream_loss_usd: 0.02 },
+          }),
+        },
+      ],
+    })
+
+    if (admin) {
+      expect(screen.getByText('Upstream cost $0.03')).toBeVisible()
+      expect(screen.getByText('Loss $0.02')).toBeVisible()
+    } else {
+      expect(screen.queryByText(/Upstream cost/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/Loss/)).not.toBeInTheDocument()
+    }
+  }
+)
+
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()
   renderLogs({

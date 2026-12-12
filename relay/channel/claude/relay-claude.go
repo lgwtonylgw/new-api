@@ -445,5 +445,6 @@ func ClaudeHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayI
 		return nil, handleErr
 	}
 	info.ObserveUpstreamCreditsJSON(responseBody)
+	info.ObserveUpstreamCostJSON(responseBody)
 	return claudeInfo.Usage, nil
 }

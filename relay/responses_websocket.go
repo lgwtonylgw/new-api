@@ -461,6 +461,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			switch event.Type {
 			case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
 				info.ObserveUpstreamCredits(string(incoming.body), true)
+				info.ObserveUpstreamCost(string(incoming.body), true)
 				if event.Response != nil {
 					s.lastResponseID = event.Response.ID
 				}

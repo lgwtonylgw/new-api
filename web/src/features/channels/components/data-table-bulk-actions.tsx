@@ -111,18 +111,16 @@ export function DataTableBulkActions<TData>({
   return (
     <>
       <BulkActionsToolbar table={table} entityName='channel'>
-        {hasPermission(currentUser, 'channel', 'write') && (
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-8'
-            onClick={() => setShowDirectoryDialog(true)}
-            title={t('Move to directory')}
-            aria-label={t('Move to directory')}
-          >
-            <FolderInput />
-          </Button>
-        )}
+        <Button
+          variant='outline'
+          size='icon'
+          className='size-8'
+          onClick={() => setShowDirectoryDialog(true)}
+          title={t('Move to directory')}
+          aria-label={t('Move to directory')}
+        >
+          <FolderInput />
+        </Button>
         <Tooltip>
           <TooltipTrigger
             render={

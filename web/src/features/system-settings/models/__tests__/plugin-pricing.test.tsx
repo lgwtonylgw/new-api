@@ -29,6 +29,7 @@ import type {
 import { USD_PRICING_CURRENCY } from '@/features/model-pricing/currency'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
 import { pricingOptions } from '@/features/model-pricing/pricing'
+import type { BillingUsageSchema } from '@/features/pricing/types'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { usePricingPreferencesStore } from '@/stores/pricing-preferences-store'
@@ -301,7 +302,8 @@ it('shows pending server validation for an expression the browser cannot check',
 function renderEditor(
   editData: ModelRatioData,
   variants: ModelPricingPluginVariant[],
-  dirty = vi.fn()
+  dirty = vi.fn(),
+  usageSchema?: BillingUsageSchema
 ) {
   usePricingPreferencesStore.setState({ currency: 'USD' })
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -319,12 +321,43 @@ function renderEditor(
         embedded
         editData={editData}
         pluginVariants={variants}
+        usageSchema={usageSchema}
         onDirtyChange={dirty}
       />
     </QueryClientProvider>
   )
   return { ref, dirty }
 }
+
+it('opens fixed per-request tiers in the standard visual editor for task models', () => {
+  renderEditor(
+    {
+      name: 'video-model',
+      billingMode: 'tiered_expr',
+      billingExpr: 'tier("base", fixed(1.35))',
+    },
+    [],
+    vi.fn(),
+    {
+      seconds: {
+        type: 'number',
+        unit: 'second',
+        description: 'Video generation unit price',
+      },
+      resolution: { enum: ['768P', '2K'] },
+    }
+  )
+
+  expect(
+    screen.getByRole('combobox', { name: 'Tier billing mode' })
+  ).toHaveTextContent('Per-call')
+  expect(
+    screen.getByRole('textbox', { name: 'Price per request' })
+  ).toHaveValue('1.35')
+  expect(
+    screen.queryByRole('textbox', { name: 'seconds' })
+  ).not.toBeInTheDocument()
+})
 
 it('shows and removes a single provider override while retaining the per-call default', async () => {
   const expression = 'tier("base", u("seconds") * 0.4)'
