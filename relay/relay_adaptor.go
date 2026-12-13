@@ -148,6 +148,8 @@ var taskPluginKeys = map[constant.TaskPlatform]string{
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVolcEngine)):  "doubao",
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)):      "google",
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMiniMax)):     "hailuo",
+	// Sub2API channels use the shared OpenAI-compatible video task adapter.
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSub2API)):     "compatible-video",
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSora)):        "sora",
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeOpenAI)):      "sora",
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVertexAi)):    "vertex-ai",
