@@ -202,12 +202,15 @@ function completionUsage(data, profile) {
 }
 
 export function buildSubmitRequest(ctx) {
-  const body = Object.fromEntries(Object.entries(ctx.requestBody));
+  let body = Object.fromEntries(Object.entries(ctx.requestBody));
   const { seconds, resolution: tier } = requestUsage(body, usageProfile(ctx.model, ctx.upstreamModel));
   const { create: url, protocol } = endpoints(ctx.baseUrl);
+  const sub2api = object(ctx.upstream).channelType === 59;
   body.model = ctx.upstreamModel || ctx.model;
   for (const key of DURATION_FIELDS) delete body[key];
-  if (protocol === "new-api") {
+  if (sub2api) {
+    body = sub2apiVideoBody(body, seconds, tier);
+  } else if (protocol === "new-api") {
     body.duration = seconds;
     body.seconds = String(seconds);
     body.metadata = { ...body.metadata, resolution: tier };
@@ -226,11 +229,47 @@ export function buildSubmitRequest(ctx) {
   const headers = { Authorization: "Bearer " + ctx.apiKey };
   if ((ctx.files || []).length) {
     const parts = Object.keys(body).map((name) => ({ name, value: typeof body[name] === "object" ? JSON.stringify(body[name]) : String(body[name]) }));
-    for (const file of ctx.files) parts.push({ name: file.field, fileRef: file.ref, filename: file.filename });
+    for (const file of ctx.files) {
+      const name = sub2api && ["input_reference", "image", "images"].includes(file.field) ? "reference_images" : file.field;
+      if (sub2api && !["reference_images", "reference_videos", "reference_audios"].includes(name)) throw new Error("unsupported video reference file field");
+      parts.push({ name, fileRef: file.ref, filename: file.filename });
+    }
     return { url, method: "POST", headers, bodyType: "multipart", parts };
   }
   headers["Content-Type"] = "application/json";
   return { url, method: "POST", headers, body };
+}
+
+function sub2apiVideoBody(request, seconds, tier) {
+  // Sub2API rejects unknown fields. Convert gateway aliases before projecting
+  // the provider's wire format, while requestUsage keeps billing facts intact.
+  const metadata = object(request.metadata);
+  const parameters = object(request.parameters);
+  let size = text(request.size).toLowerCase().replace("×", "x").replace(/\s/g, "");
+  if (!/^\d+x\d+$/.test(size)) {
+    const width = number(request.width);
+    const height = number(request.height);
+    if (Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0) {
+      size = width + "x" + height;
+    } else {
+      const ratio = /^(\d+):(\d+)$/.exec(text(request.aspect_ratio) || text(metadata.aspect_ratio) || text(parameters.aspect_ratio));
+      if (!ratio || Number(ratio[1]) <= 0 || Number(ratio[2]) <= 0) throw new Error("provide video dimensions or an aspect_ratio for Sub2API");
+      const shortSide = tier === "4k" ? 2160 : tier === "2k" ? 2048 : Number(tier.slice(0, -1));
+      const aspect = Number(ratio[1]) / Number(ratio[2]);
+      const longSide = Math.round(shortSide * Math.max(aspect, 1 / aspect) / 2) * 2;
+      if (!Number.isSafeInteger(longSide) || longSide < 1) throw new Error("invalid video aspect_ratio");
+      size = aspect >= 1 ? longSide + "x" + shortSide : shortSide + "x" + longSide;
+    }
+  }
+  const body = { model: request.model, prompt: request.prompt, seconds: String(seconds), size };
+  for (const key of ["reference_images", "reference_videos", "reference_audios"]) {
+    let value = request[key] ?? metadata[key] ?? parameters[key];
+    if (key === "reference_images" && value === undefined) value = request.images ?? request.image ?? request.input_reference;
+    if (value !== undefined) body[key] = Array.isArray(value) ? value : [value];
+  }
+  const disableFaceMask = request.disable_face_mask ?? metadata.disable_face_mask ?? parameters.disable_face_mask;
+  if (disableFaceMask !== undefined) body.disable_face_mask = disableFaceMask;
+  return body;
 }
 
 export function parseSubmitResponse(_ctx, response) {

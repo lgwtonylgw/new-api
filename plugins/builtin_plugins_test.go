@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -250,6 +251,49 @@ func TestCompatibleVideoPricingContract(t *testing.T) {
 			assert.JSONEq(t, `{"url":"https://video.example`+tc.wantPath+`","method":"POST","headers":{"Authorization":"Bearer test-key","Content-Type":"application/json"},"body":`+tc.wantBody+`}`, string(encoded))
 		})
 	}
+
+	t.Run("Sub2API video fields", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, wantSize string
+			body           map[string]any
+		}{
+			{"FlyReq legacy request", "1280x720", map[string]any{
+				"prompt": "waves", "duration": 6, "seconds": "6", "size": "1280x720", "aspect_ratio": "16:9",
+				"metadata": map[string]any{"resolution": "720p", "reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+				"image":    "https://cdn.example/image.png", "images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+			}},
+			{"aspect ratio without dimensions", "720x1280", map[string]any{
+				"prompt": "waves", "seconds": 6, "resolution": "720p", "aspect_ratio": "9:16",
+				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+				"metadata": map[string]any{"reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				submitContext := map[string]any{
+					"model": "minimax-h3-base-fast", "upstreamModel": "minimax-h3-base-fast", "baseUrl": "https://sub2api.example/v1",
+					"apiKey": "test-key", "upstream": map[string]any{"kind": "vendor", "channelType": constant.ChannelTypeSub2API}, "requestBody": tc.body,
+				}
+				outbound, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", submitContext)
+				require.NoError(t, err)
+				encoded, err := common.Marshal(outbound)
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"url":"https://sub2api.example/v1/videos","method":"POST","headers":{"Authorization":"Bearer test-key","Content-Type":"application/json"},"body":{"model":"minimax-h3-base-fast","prompt":"waves","seconds":"6","size":"`+tc.wantSize+`","reference_images":["https://cdn.example/image.png"],"reference_videos":["https://cdn.example/video.mp4"],"reference_audios":["https://cdn.example/audio.mp3"],"disable_face_mask":false}}`, string(encoded))
+				assert.Contains(t, tc.body, "metadata", "the original billing request remains available")
+				submitContext["files"] = []any{map[string]any{"field": "input_reference", "ref": "file-1", "filename": "reference.png"}}
+				multipart, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", submitContext)
+				require.NoError(t, err)
+				encoded, err = common.Marshal(multipart)
+				require.NoError(t, err)
+				var descriptor struct {
+					BodyType string           `json:"bodyType"`
+					Parts    []map[string]any `json:"parts"`
+				}
+				require.NoError(t, common.Unmarshal(encoded, &descriptor))
+				assert.Equal(t, "multipart", descriptor.BodyType)
+				assert.Contains(t, descriptor.Parts, map[string]any{"name": "reference_images", "fileRef": "file-1", "filename": "reference.png"})
+			})
+		}
+	})
 
 	submitted, err := plugin.Engine.Call(t.Context(), "parseSubmitResponse", ctx, map[string]any{
 		"body": map[string]any{"request_id": "job-1", "data": map[string]any{"status": "queued"}},

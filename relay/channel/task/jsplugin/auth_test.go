@@ -104,6 +104,7 @@ func TestUpstreamContextsUseGatewayBearerOnNewAPIChannels(t *testing.T) {
 		{"api key plugin on a New API channel", "", constant.ChannelTypeNewAPI, "sk-gateway", pluginruntime.UpstreamKindNewAPI, "Bearer sk-gateway", "sk-gateway"},
 		{"api key plugin on a Task Plugin channel", "", constant.ChannelTypeTaskPlugin, "vendor-key", pluginruntime.UpstreamKindVendor, "vendor-key", "vendor-key"},
 		{"api key plugin on a legacy channel", "", 1002, "vendor-key", pluginruntime.UpstreamKindVendor, "vendor-key", "vendor-key"},
+		{"api key plugin on a Sub2API channel", "", constant.ChannelTypeSub2API, "vendor-key", pluginruntime.UpstreamKindVendor, "vendor-key", "vendor-key"},
 		{"oauth2_jwt plugin on a New API channel", `,auth:{type:"oauth2_jwt"}`, constant.ChannelTypeNewAPI, "sk-gateway", pluginruntime.UpstreamKindNewAPI, "Bearer sk-gateway", "sk-gateway"},
 		{"oauth2_jwt plugin on a Task Plugin channel", `,auth:{type:"oauth2_jwt"}`, constant.ChannelTypeTaskPlugin, string(credentials), pluginruntime.UpstreamKindVendor, "Bearer access-token", nil},
 	}
@@ -134,7 +135,7 @@ export function buildContentRequest(ctx){return {url:ctx.baseUrl+"/content/"+ctx
 			require.NoError(t, err)
 			assert.NotContains(t, submit, "authError")
 			for name, ctx := range map[string]map[string]any{"submit": submit, "query": query, "batch": batch} {
-				assert.Equal(t, map[string]any{"kind": tc.wantKind}, ctx["upstream"], name)
+				assert.Equal(t, map[string]any{"kind": tc.wantKind, "channelType": tc.channelType}, ctx["upstream"], name)
 				assert.Equal(t, tc.wantAuthHeader, ctx["authHeader"], name)
 				assert.Equal(t, tc.wantAPIKey, ctx["apiKey"], name)
 				assert.Equal(t, tc.wantAuthHeader, ctx["auth"].(map[string]any)["authHeader"], name)

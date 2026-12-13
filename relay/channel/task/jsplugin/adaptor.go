@@ -1315,14 +1315,15 @@ func (a *TaskAdaptor) channelSetting() kitdto.ChannelSettings {
 // channel key is that gateway's token, so it is sent as a Bearer header for
 // every auth type instead of running the plugin's vendor auth scheme.
 func (a *TaskAdaptor) applyUpstreamCredentials(ctx map[string]any, channelType int, key, proxy string) error {
+	upstream := map[string]any{"kind": pluginruntime.UpstreamKindVendor, "channelType": channelType}
+	ctx["upstream"] = upstream
 	if channelType == constant.ChannelTypeNewAPI {
-		ctx["upstream"] = map[string]any{"kind": pluginruntime.UpstreamKindNewAPI}
+		upstream["kind"] = pluginruntime.UpstreamKindNewAPI
 		ctx["auth"] = map[string]any{"authHeader": "Bearer " + key}
 		ctx["authHeader"] = "Bearer " + key
 		ctx["apiKey"] = key
 		return nil
 	}
-	ctx["upstream"] = map[string]any{"kind": pluginruntime.UpstreamKindVendor}
 	auth, err := resolveAuth(a.plugin.Meta.Auth, key, proxy)
 	if err != nil {
 		return err

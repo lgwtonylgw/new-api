@@ -110,7 +110,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind"],
-      "properties": {"kind": {"$ref": "#/$defs/upstreamKind"}},
+      "properties": {"kind": {"$ref": "#/$defs/upstreamKind"}, "channelType": {"type": "integer", "minimum": 0}},
       "description": "Host-injected on every driver hook context; new_api means the executing channel is a type-60 New API channel with Bearer credentials already applied."
     },
     "taskQueryContext": {
