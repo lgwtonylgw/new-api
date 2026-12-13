@@ -26,10 +26,13 @@ func TestSmokeTestTaskExprValidatesDeclaredUsageVectors(t *testing.T) {
 		expectedError string
 	}{
 		{
-			name:          "fixed prices are not task usage prices",
-			schema:        videoSchema,
-			expression:    `true ? tier("normal", u("seconds") * 0.4) : tier("fixed", fixed(0.01))`,
-			expectedError: "fixed pricing is not supported for task usage expressions",
+			name:       "fixed and usage price branches",
+			schema:     videoSchema,
+			expression: `u("seconds") <= 6 ? tier("fixed", fixed(0.01)) : tier("normal", u("seconds") * 0.4)`,
+		},
+		{
+			name:       "fixed request price with no usage schema",
+			expression: `tier("request", fixed(0.01))`,
 		},
 		{
 			name:       "declared numeric and enum facts",

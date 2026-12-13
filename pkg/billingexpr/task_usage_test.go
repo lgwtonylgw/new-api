@@ -17,3 +17,25 @@ func TestTaskUsageExpressionUsesFactsAndTaskQuotaConversion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4_000_000, result.ActualQuotaAfterGroup)
 }
+
+func TestTaskUsageExpressionSwitchesBetweenFixedAndUsagePrices(t *testing.T) {
+	const expression = `u("seconds") <= 6 ? tier("request", fixed(0.1)) : tier("duration", u("seconds") * 0.02)`
+	snap := &BillingSnapshot{
+		ExprString: expression, ExprHash: ExprHashString(expression),
+		GroupRatio: 2, QuotaPerUnit: 500000, TaskUsageBilling: true,
+	}
+	for _, tc := range []struct {
+		seconds float64
+		quota   int
+		unit    BillingUnit
+	}{
+		{0, 100000, BillingUnitRequest},
+		{6, 100000, BillingUnitRequest},
+		{10, 200000, BillingUnitToken},
+	} {
+		result, err := ComputeTieredQuotaWithRequest(snap, TokenParams{}, RequestInput{Usage: map[string]any{"seconds": tc.seconds}})
+		require.NoError(t, err)
+		assert.Equal(t, tc.quota, result.ActualQuotaAfterGroup)
+		assert.Equal(t, tc.unit, result.BillingUnit)
+	}
+}

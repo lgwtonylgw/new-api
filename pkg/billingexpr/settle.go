@@ -1,16 +1,12 @@
 package billingexpr
 
-import (
-	"fmt"
-
-	"github.com/QuantumNous/new-api/common"
-)
+import "github.com/QuantumNous/new-api/common"
 
 // quotaConversion converts raw expression output to quota based on the
 // expression version. This is the central dispatch point for future versions
 // that may use a different conversion formula.
-func quotaConversion(exprOutput float64, snap *BillingSnapshot) float64 {
-	if snap.TaskUsageBilling {
+func quotaConversion(exprOutput float64, snap *BillingSnapshot, unit BillingUnit) float64 {
+	if snap.TaskUsageBilling && unit != BillingUnitRequest {
 		return exprOutput * snap.QuotaPerUnit
 	}
 	switch snap.ExprVersion {
@@ -26,15 +22,12 @@ func ComputeTieredQuota(snap *BillingSnapshot, params TokenParams) (TieredResult
 }
 
 func ComputeTieredQuotaWithRequest(snap *BillingSnapshot, params TokenParams, request RequestInput) (TieredResult, error) {
-	if snap.TaskUsageBilling && UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
-		return TieredResult{}, fmt.Errorf("fixed pricing is not supported for task usage expressions")
-	}
 	cost, trace, err := RunExprByHashWithRequest(snap.ExprString, snap.ExprHash, params, request)
 	if err != nil {
 		return TieredResult{}, err
 	}
 
-	quotaBeforeGroup := quotaConversion(cost, snap)
+	quotaBeforeGroup := quotaConversion(cost, snap, trace.BillingUnit)
 	groupRatio := ImageAwareGroupRatio(snap.GroupRatio, snap.ImageGroupRatio, trace.PerImage)
 	afterGroup, clamp := common.QuotaRoundChecked(quotaBeforeGroup * groupRatio)
 	crossed := trace.MatchedTier != snap.EstimatedTier

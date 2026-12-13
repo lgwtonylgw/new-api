@@ -722,6 +722,8 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		}
 		bc.TieredSnapshot.UsageFacts = usageFacts
 		bc.TieredSnapshot.EstimatedTier = result.MatchedTier
+		bc.TieredSnapshot.EstimatedBillingUnit = result.BillingUnit
+		bc.TieredSnapshot.EstimatedFixedPrice = result.FixedPrice
 		reason := common.NewMessage("Settled by the task usage expression")
 		if task.Status == model.TaskStatusSuccess && result.ActualQuotaAfterGroup == task.Quota {
 			recordVideoSettlementWithoutDelta(task, result, usageFacts, reason)

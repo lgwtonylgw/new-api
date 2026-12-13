@@ -459,7 +459,9 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 		{name: "mapped override precedes model fallback", plugin: "billing-beta", model: "alias-model", mapping: `{"alias-model":"declared-model"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
 		{name: "unconfigured plugin cannot use another schema", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", wantPriceError: true},
 		{name: "missing usage in skipped branch remains incompatible", plugin: "billing-beta", model: "declared-model", modelExpr: `true ? tier("free", 0) : tier("missing", u("seconds"))`, mode: "tiered_expr", wantPriceError: true},
-		{name: "fixed pricing is still rejected", plugin: "billing-beta", model: "declared-model", variants: map[string]string{"billing-beta::declared-model": `tier("fixed", fixed(1))`}, wantPriceError: true},
+		{name: "fixed pricing provider override", plugin: "billing-beta", model: "declared-model", variants: map[string]string{"billing-beta::declared-model": `tier("fixed", fixed(1))`}, wantExpr: `tier("fixed", fixed(1))`},
+		{name: "fixed pricing model expression", plugin: "billing-beta", model: "declared-model", modelExpr: `tier("fixed", fixed(1))`, mode: "tiered_expr", wantExpr: `tier("fixed", fixed(1))`},
+		{name: "explicit free fixed price", plugin: "billing-beta", model: "declared-model", modelExpr: `tier("fixed", fixed(0))`, mode: "tiered_expr", wantExpr: `tier("fixed", fixed(0))`},
 		{name: "endpoint mapping keeps the declared profile", plugin: "billing-beta", model: "declared-model", mapping: `{"declared-model":"ep-endpoint"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr, profiled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -518,7 +520,14 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, float64(4), usage[field])
 			assert.Equal(t, float64(2), info.TieredBillingSnapshot.UsageFacts[field])
-			assert.Equal(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
+			if billingexpr.UsesFixedPricing(tc.wantExpr) {
+				assert.Equal(t, info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
+				require.NotNil(t, info.TieredBillingSnapshot.EstimatedFixedPrice)
+				assert.Equal(t, *info.TieredBillingSnapshot.EstimatedFixedPrice*common.QuotaPerUnit, info.TieredBillingSnapshot.EstimatedQuotaBeforeGroup)
+				assert.Equal(t, billingexpr.BillingUnitRequest, result.BillingUnit)
+			} else {
+				assert.Equal(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
+			}
 			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
 		})
 	}

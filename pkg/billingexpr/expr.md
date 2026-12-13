@@ -212,8 +212,9 @@ tier("base", p * 0.43 + c * 3.06 + img * 0.78 + ai * 3.81 + ao * 15.11)
 with a $0.01 base price for one successful HTTP/SSE request. Other leaves may
 still use token pricing. Group ratios and request multipliers continue to apply;
 existing tool surcharges are calculated separately and added as before. A stream
-does not incur a fixed fee per chunk. Realtime and task usage expressions reject
-`fixed()` before upstream submission or reservation.
+does not incur a fixed fee per chunk. Realtime rejects `fixed()` before upstream
+submission or reservation. Task expressions support fixed request prices during
+reservation and completion settlement.
 
 The amount must be a finite, non-negative numeric literal whose v1 scaled value
 is finite. Explicit `fixed(0)` is valid and stays free. Expressions using `fixed`
@@ -369,8 +370,11 @@ token quota = expression output in $/1M tokens / 1,000,000 * QuotaPerUnit * grou
 ```
 
 In other words, a task expression already returns the request's dollar cost.
-For example, `u("seconds") * 0.4` means $0.40 per second. Engine semantics do
-not divide task output by one million.
+For example, `u("seconds") * 0.4` means $0.40 per second. Engine semantics
+preserve that dollar cost for usage-priced tasks. A selected `fixed()` leaf
+returns the engine's million-scaled request price and uses the `/ 1000000`
+conversion during both reservation and completion. The selected leaf determines
+the conversion when an expression switches between fixed and usage prices.
 
 The visual editor generates, and public pricing displays recognize, exactly
 these canonical task shapes. Expressions outside these shapes remain valid in

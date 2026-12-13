@@ -271,6 +271,13 @@ func TestTaskBillingOtherIncludesTieredSnapshotAndKeepsUsageFactsNested(t *testi
 	}, facts)
 	assert.NotContains(t, other, "resolution")
 	assert.NotContains(t, other, "seconds")
+
+	// Fixed-price task logs retain their request unit, including a free price.
+	task.PrivateData.BillingContext.TieredSnapshot.EstimatedBillingUnit = billingexpr.BillingUnitRequest
+	task.PrivateData.BillingContext.TieredSnapshot.EstimatedFixedPrice = common.GetPointer(0.0)
+	fixedOther := taskBillingOther(task).Snapshot()
+	assert.Equal(t, billingexpr.BillingUnitRequest, fixedOther["billing_unit"])
+	assert.Equal(t, 0.0, fixedOther["fixed_price"])
 }
 
 func TestTaskBillingOtherOmitsEmptyUsageFacts(t *testing.T) {

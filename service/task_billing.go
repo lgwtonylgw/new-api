@@ -69,6 +69,10 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		other.SetPublic("billing_mode", "tiered_expr")
 		other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
 		other.SetPublic("matched_tier", snap.EstimatedTier)
+		if snap.EstimatedFixedPrice != nil {
+			other.SetPublic("billing_unit", snap.EstimatedBillingUnit)
+			other.SetPublic("fixed_price", *snap.EstimatedFixedPrice)
+		}
 		if len(snap.UsageFacts) > 0 {
 			other.SetPublic("usage_facts", snap.UsageFacts)
 		}
@@ -164,6 +168,10 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 			other.SetPublic("billing_mode", "tiered_expr")
 			other.SetPublic("expr_b64", base64.StdEncoding.EncodeToString([]byte(snap.ExprString)))
 			other.SetPublic("matched_tier", snap.EstimatedTier)
+			if snap.EstimatedFixedPrice != nil {
+				other.SetPublic("billing_unit", snap.EstimatedBillingUnit)
+				other.SetPublic("fixed_price", *snap.EstimatedFixedPrice)
+			}
 			if len(snap.UsageFacts) > 0 {
 				other.SetPublic("usage_facts", snap.UsageFacts)
 			}

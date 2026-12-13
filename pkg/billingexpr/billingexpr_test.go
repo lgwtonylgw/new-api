@@ -87,7 +87,7 @@ func TestFixedPriceImageRatioFollowsTheMatchedPrice(t *testing.T) {
 	}
 }
 
-func TestFixedPriceQuotaBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
+func TestFixedPriceQuotaBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name, expression string
 		group            float64
@@ -113,8 +113,12 @@ func TestFixedPriceQuotaBoundariesAndUnsupportedTaskSnapshots(t *testing.T) {
 				require.NoError(t, err)
 			}
 			snap.TaskUsageBilling = true
-			_, err = billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
-			require.ErrorContains(t, err, "task usage")
+			taskResult, err := billingexpr.ComputeTieredQuota(snap, billingexpr.TokenParams{})
+			require.NoError(t, err)
+			assert.Equal(t, result.ActualQuotaAfterGroup, taskResult.ActualQuotaAfterGroup)
+			assert.Equal(t, result.BillingUnit, taskResult.BillingUnit)
+			assert.Equal(t, result.FixedPrice, taskResult.FixedPrice)
+			assert.Equal(t, tc.clamped, taskResult.Clamp != nil)
 		})
 	}
 	const optimized = `true ? tier("tokens", p) : tier("request", fixed(0.01))`
