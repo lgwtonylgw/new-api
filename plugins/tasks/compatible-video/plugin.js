@@ -261,7 +261,12 @@ function sub2apiVideoBody(request, seconds, tier) {
       size = aspect >= 1 ? longSide + "x" + shortSide : shortSide + "x" + longSide;
     }
   }
-  const body = { model: request.model, prompt: request.prompt, seconds: String(seconds), size };
+  // H3 的 16:9 画布按模型网格对齐，兼容旧版客户端按比例计算出的尺寸。
+  if (/^minimax-h3(?:-|$)/i.test(request.model)) {
+    if (size === "1366x768") size = "1344x768";
+    else if (size === "768x1366") size = "768x1344";
+  }
+  const body = { model: request.model, prompt: request.prompt, seconds, size };
   for (const key of ["reference_images", "reference_videos", "reference_audios"]) {
     let value = request[key] ?? metadata[key] ?? parameters[key];
     if (key === "reference_images" && value === undefined) value = request.images ?? request.image ?? request.input_reference;

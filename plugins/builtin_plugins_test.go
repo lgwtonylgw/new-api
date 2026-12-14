@@ -254,30 +254,50 @@ func TestCompatibleVideoPricingContract(t *testing.T) {
 
 	t.Run("Sub2API video fields", func(t *testing.T) {
 		for _, tc := range []struct {
-			name, wantSize string
-			body           map[string]any
+			name, wantSize, model string
+			body                  map[string]any
 		}{
-			{"FlyReq legacy request", "1280x720", map[string]any{
+			{"FlyReq legacy request", "1280x720", "minimax-h3-base-fast", map[string]any{
 				"prompt": "waves", "duration": 6, "seconds": "6", "size": "1280x720", "aspect_ratio": "16:9",
 				"metadata": map[string]any{"resolution": "720p", "reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
 				"image":    "https://cdn.example/image.png", "images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
 			}},
-			{"aspect ratio without dimensions", "720x1280", map[string]any{
+			{"aspect ratio without dimensions", "720x1280", "minimax-h3-base-fast", map[string]any{
 				"prompt": "waves", "seconds": 6, "resolution": "720p", "aspect_ratio": "9:16",
 				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
 				"metadata": map[string]any{"reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
 			}},
+			{"H3 legacy landscape", "1344x768", "minimax-h3-base-fast", map[string]any{
+				"prompt": "waves", "seconds": "6", "size": "1366x768", "aspect_ratio": "16:9",
+				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+				"metadata": map[string]any{"resolution": "768p", "reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+			}},
+			{"H3 portrait from aspect ratio", "768x1344", "minimax-h3-base-fast", map[string]any{
+				"prompt": "waves", "seconds": 6, "resolution": "768p", "aspect_ratio": "9:16",
+				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+				"metadata": map[string]any{"reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+			}},
+			{"H3 legacy portrait", "768x1344", "minimax-h3-base-fast", map[string]any{
+				"prompt": "waves", "seconds": 6, "width": 768, "height": 1366,
+				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+				"metadata": map[string]any{"resolution": "768p", "reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+			}},
+			{"other model dimensions", "1366x768", "custom-video", map[string]any{
+				"prompt": "waves", "seconds": 6, "size": "1366x768",
+				"reference_images": []any{"https://cdn.example/image.png"}, "disable_face_mask": false,
+				"metadata": map[string]any{"resolution": "768p", "reference_videos": []any{"https://cdn.example/video.mp4"}, "reference_audios": []any{"https://cdn.example/audio.mp3"}},
+			}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				submitContext := map[string]any{
-					"model": "minimax-h3-base-fast", "upstreamModel": "minimax-h3-base-fast", "baseUrl": "https://sub2api.example/v1",
+					"model": tc.model, "upstreamModel": tc.model, "baseUrl": "https://sub2api.example/v1",
 					"apiKey": "test-key", "upstream": map[string]any{"kind": "vendor", "channelType": constant.ChannelTypeSub2API}, "requestBody": tc.body,
 				}
 				outbound, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", submitContext)
 				require.NoError(t, err)
 				encoded, err := common.Marshal(outbound)
 				require.NoError(t, err)
-				assert.JSONEq(t, `{"url":"https://sub2api.example/v1/videos","method":"POST","headers":{"Authorization":"Bearer test-key","Content-Type":"application/json"},"body":{"model":"minimax-h3-base-fast","prompt":"waves","seconds":"6","size":"`+tc.wantSize+`","reference_images":["https://cdn.example/image.png"],"reference_videos":["https://cdn.example/video.mp4"],"reference_audios":["https://cdn.example/audio.mp3"],"disable_face_mask":false}}`, string(encoded))
+				assert.JSONEq(t, `{"url":"https://sub2api.example/v1/videos","method":"POST","headers":{"Authorization":"Bearer test-key","Content-Type":"application/json"},"body":{"model":"`+tc.model+`","prompt":"waves","seconds":6,"size":"`+tc.wantSize+`","reference_images":["https://cdn.example/image.png"],"reference_videos":["https://cdn.example/video.mp4"],"reference_audios":["https://cdn.example/audio.mp3"],"disable_face_mask":false}}`, string(encoded))
 				assert.Contains(t, tc.body, "metadata", "the original billing request remains available")
 				submitContext["files"] = []any{map[string]any{"field": "input_reference", "ref": "file-1", "filename": "reference.png"}}
 				multipart, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", submitContext)
@@ -290,6 +310,8 @@ func TestCompatibleVideoPricingContract(t *testing.T) {
 				}
 				require.NoError(t, common.Unmarshal(encoded, &descriptor))
 				assert.Equal(t, "multipart", descriptor.BodyType)
+				assert.Contains(t, descriptor.Parts, map[string]any{"name": "seconds", "value": "6"})
+				assert.Contains(t, descriptor.Parts, map[string]any{"name": "size", "value": tc.wantSize})
 				assert.Contains(t, descriptor.Parts, map[string]any{"name": "reference_images", "fileRef": "file-1", "filename": "reference.png"})
 			})
 		}
