@@ -237,6 +237,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if modelName == "" {
 		modelName = service.CoverTaskActionToModelName(platform, info.Action)
 	}
+	if taskErr := validateModelVideoConstraints(c, modelName); taskErr != nil {
+		return nil, taskErr
+	}
 
 	if !mappedBeforeValidate {
 		info.OriginModelName = modelName

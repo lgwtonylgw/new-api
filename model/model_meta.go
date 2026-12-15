@@ -5,8 +5,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 
 	"gorm.io/gorm"
 )
@@ -39,8 +41,9 @@ type Model struct {
 	Icon               string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
 	Tags               string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
 	VendorID           int            `json:"vendor_id,omitempty" gorm:"index"`
-	Endpoints          string         `json:"endpoints,omitempty" gorm:"type:text"`
-	SupportedEndpoints []string       `json:"supported_endpoints,omitempty" gorm:"-"`
+	Endpoints          string                              `json:"endpoints,omitempty" gorm:"type:text"`
+	SupportedEndpoints []string                            `json:"supported_endpoints,omitempty" gorm:"-"`
+	VideoConstraints   *relaydto.VideoParameterConstraints `json:"video_constraints,omitempty" gorm:"serializer:json;type:text"`
 	Status             int            `json:"status" gorm:"default:1"`
 	SyncOfficial       int            `json:"sync_official" gorm:"default:1"`
 	CreatedTime        int64          `json:"created_time" gorm:"bigint"`
@@ -234,7 +237,8 @@ func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offs
 }
 
 func (mi *Model) Insert() error {
-	return metadataTransaction(func(tx *gorm.DB) error {
+	mi.VideoConstraints = mi.VideoConstraints.Normalize()
+	err := metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
@@ -247,6 +251,10 @@ func (mi *Model) Insert() error {
 		mi.Status, mi.SyncOfficial = status, syncOfficial
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).Updates(map[string]any{"status": status, "sync_official": syncOfficial}).Error
 	})
+	if err == nil {
+		InvalidateModelVideoConstraintsCache()
+	}
+	return err
 }
 
 func IsModelNameDuplicated(id int, name string) (bool, error) {
@@ -259,14 +267,19 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 }
 
 func (mi *Model) Update() error {
-	return metadataTransaction(func(tx *gorm.DB) error {
+	mi.VideoConstraints = mi.VideoConstraints.Normalize()
+	err := metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "video_constraints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
 	})
+	if err == nil {
+		InvalidateModelVideoConstraintsCache()
+	}
+	return err
 }
 
 func (mi *Model) Delete() error {
@@ -379,6 +392,7 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 		ReloadAfterChannelChange()
 	}
 	RefreshPricing()
+	InvalidateModelVideoConstraintsCache()
 	return result, nil
 }
 
@@ -545,3 +559,83 @@ func parseModelSyncFilter(syncOfficial string) (value int, ok bool) {
 		return n, true
 	}
 }
+
+type videoConstraintsRule struct {
+	model       Model
+	constraints *relaydto.VideoParameterConstraints
+}
+
+var (
+	videoConstraintsMu     sync.RWMutex
+	videoConstraintsLoaded bool
+	videoConstraintsRules  []videoConstraintsRule
+)
+
+// InvalidateModelVideoConstraintsCache 清空视频参数限制缓存，下次读取时重新加载。
+func InvalidateModelVideoConstraintsCache() {
+	videoConstraintsMu.Lock()
+	videoConstraintsLoaded = false
+	videoConstraintsRules = nil
+	videoConstraintsMu.Unlock()
+}
+
+func loadVideoConstraintsRules() []videoConstraintsRule {
+	videoConstraintsMu.RLock()
+	if videoConstraintsLoaded {
+		rules := videoConstraintsRules
+		videoConstraintsMu.RUnlock()
+		return rules
+	}
+	videoConstraintsMu.RUnlock()
+
+	if DB == nil {
+		return nil
+	}
+	var rows []Model
+	if err := DB.Select("id", "model_name", "name_rule", "video_constraints").
+		Where("video_constraints IS NOT NULL AND video_constraints <> ''").
+		Order("id ASC").
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	rules := make([]videoConstraintsRule, 0, len(rows))
+	for _, row := range rows {
+		norm := row.VideoConstraints.Normalize()
+		if norm == nil {
+			continue
+		}
+		rules = append(rules, videoConstraintsRule{
+			model:       row,
+			constraints: norm,
+		})
+	}
+	videoConstraintsMu.Lock()
+	videoConstraintsRules = rules
+	videoConstraintsLoaded = true
+	videoConstraintsMu.Unlock()
+	return rules
+}
+
+// GetModelVideoConstraints 按模型名匹配视频参数限制（精确规则优先，其次前缀/后缀/包含）。
+func GetModelVideoConstraints(modelName string) *relaydto.VideoParameterConstraints {
+	name := strings.TrimSpace(modelName)
+	if name == "" {
+		return nil
+	}
+	rules := loadVideoConstraintsRules()
+	if len(rules) == 0 {
+		return nil
+	}
+	for _, r := range rules {
+		if r.model.NameRule == NameRuleExact && r.model.ModelName == name {
+			return r.constraints.Clone()
+		}
+	}
+	for _, r := range rules {
+		if r.model.NameRule != NameRuleExact && r.model.MatchesName(name) {
+			return r.constraints.Clone()
+		}
+	}
+	return nil
+}
+

@@ -23,6 +23,7 @@ func TestGetTaskAdaptorMapsMigratedPlatformsToFactoryPlugins(t *testing.T) {
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMiniMax)),
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSub2API)),
+		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeNewAPI)),
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeJimeng)),
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeKling)),
 		constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVidu)),

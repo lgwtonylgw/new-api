@@ -36,6 +36,8 @@ export const modelFormSchema = z.object({
   tags: z.array(z.string()).default([]),
   vendor_id: z.number().optional(),
   endpoints: z.string().default(''),
+  video_resolutions: z.string().default(''),
+  video_durations: z.string().default(''),
   name_rule: z.number().min(0).max(3).default(0),
   status: z.boolean().default(true),
   sync_official: z.boolean().default(true),
@@ -78,6 +80,8 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     tags: parseTagsFromUtils(model.tags),
     vendor_id: model.vendor_id,
     endpoints: model.endpoints || '',
+    video_resolutions: (model.video_constraints?.resolutions || []).join(', '),
+    video_durations: (model.video_constraints?.durations || []).join(', '),
     name_rule: model.name_rule || 0,
     status: model.status === 1,
     sync_official: model.sync_official === 1,
@@ -86,12 +90,47 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
   }
 }
 
+function parseVideoResolutions(raw: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of raw.split(/[,，\s]+/)) {
+    const value = part.trim().toLowerCase()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    result.push(value)
+  }
+  return result
+}
+
+function parseVideoDurations(raw: string): number[] {
+  const seen = new Set<number>()
+  const result: number[] = []
+  for (const part of raw.split(/[,，\s]+/)) {
+    const cleaned = part.trim().toLowerCase().replace(/s$/, '')
+    if (!cleaned) continue
+    const num = Number(cleaned)
+    if (!Number.isInteger(num) || num <= 0 || seen.has(num)) continue
+    seen.add(num)
+    result.push(num)
+  }
+  return result.sort((a, b) => a - b)
+}
+
 /**
  * Transform form data to model create/update payload
  */
 export function transformFormDataToModelPayload(
   formData: ModelFormValues
 ): Partial<Model> {
+  const resolutions = parseVideoResolutions(formData.video_resolutions || '')
+  const durations = parseVideoDurations(formData.video_durations || '')
+  const video_constraints =
+    resolutions.length > 0 || durations.length > 0
+      ? {
+          ...(resolutions.length > 0 ? { resolutions } : {}),
+          ...(durations.length > 0 ? { durations } : {}),
+        }
+      : undefined
   return {
     id: formData.id,
     model_name: formData.model_name,
@@ -100,6 +139,7 @@ export function transformFormDataToModelPayload(
     tags: formatTagsArray(formData.tags),
     vendor_id: formData.vendor_id,
     endpoints: formData.endpoints || '',
+    video_constraints,
     name_rule: formData.name_rule,
     status: formData.status ? 1 : 0,
     sync_official: formData.sync_official ? 1 : 0,

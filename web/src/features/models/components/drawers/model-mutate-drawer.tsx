@@ -536,6 +536,57 @@ export function ModelMutateDrawer(props: {
                       />
                     </SideDrawerSection>
 
+                    {/* Video Parameter Constraints */}
+                    <SideDrawerSection>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Video Parameter Constraints')}
+                      </h3>
+                      <div className='grid grid-cols-1 gap-4 sm:grid-cols-2'>
+                        <FormField
+                          control={form.control}
+                          name='video_resolutions'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Allowed Resolutions')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  {...field}
+                                  placeholder='768p, 1080p'
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Comma-separated resolutions (e.g. 768p, 1080p). Leave empty for no limit.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name='video_durations'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Allowed Durations (seconds)')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  {...field}
+                                  placeholder='5, 10, 15'
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Comma-separated durations in seconds (e.g. 5, 10, 15). Leave empty for no limit.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    </SideDrawerSection>
+
                     {/* Status & Sync */}
                     <SideDrawerSection>
                       <h3 className='text-sm font-semibold'>

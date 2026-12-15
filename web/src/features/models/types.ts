@@ -35,6 +35,11 @@ export interface BoundChannel {
  */
 export type ModelSquareState = 'visible' | 'unavailable' | 'hidden' | 'partial'
 
+export interface VideoParameterConstraints {
+  resolutions?: string[]
+  durations?: number[]
+}
+
 export interface Model {
   square_state?: ModelSquareState
   has_metadata?: boolean
@@ -47,6 +52,7 @@ export interface Model {
   vendor_id?: number
   endpoints?: string
   supported_endpoints?: string[]
+  video_constraints?: VideoParameterConstraints
   status: number
   sync_official: number
   created_time: number
