@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -72,12 +71,8 @@ func extractVideoRequestFields(c *gin.Context) map[string]any {
 			return fields
 		}
 	}
-	body, err := common.GetRequestBody(c)
-	if err != nil || len(body) == 0 {
-		return fields
-	}
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err == nil {
+	if err := common.UnmarshalBodyReusable(c, &raw); err == nil && len(raw) > 0 {
 		return raw
 	}
 	return fields
