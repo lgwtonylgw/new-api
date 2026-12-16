@@ -6,7 +6,7 @@ on:
       source_ref:
         description: Branch, tag, or commit to build
         required: true
-        default: feature/20261122-develop
+        default: main
         type: string
       architecture:
         description: Match uname -m on the production server
