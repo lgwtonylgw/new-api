@@ -280,7 +280,7 @@ func TestLogExportRules(t *testing.T) {
 	})
 
 	t.Run("one export per user", func(t *testing.T) {
-		release, ok, err := service.AcquireLogExportLock(1)
+		_, release, ok, err := service.AcquireLogExportLock(context.Background(), 1)
 		require.NoError(t, err)
 		require.True(t, ok)
 		busy := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
@@ -305,18 +305,18 @@ func TestAcquireLogExportLock(t *testing.T) {
 			}
 			t.Cleanup(func() { common.RedisEnabled, common.RDB = previousRedis, previousClient })
 
-			release, ok, err := service.AcquireLogExportLock(1)
+			_, release, ok, err := service.AcquireLogExportLock(context.Background(), 1)
 			require.NoError(t, err)
 			require.True(t, ok)
-			_, ok, err = service.AcquireLogExportLock(1)
+			_, _, ok, err = service.AcquireLogExportLock(context.Background(), 1)
 			require.NoError(t, err)
 			assert.False(t, ok, "a second export of the same user must wait")
-			releaseOther, ok, err := service.AcquireLogExportLock(2)
+			_, releaseOther, ok, err := service.AcquireLogExportLock(context.Background(), 2)
 			require.NoError(t, err)
 			assert.True(t, ok)
 			releaseOther()
 			release()
-			releaseAgain, ok, err := service.AcquireLogExportLock(1)
+			_, releaseAgain, ok, err := service.AcquireLogExportLock(context.Background(), 1)
 			require.NoError(t, err)
 			assert.True(t, ok, "a finished export frees the user")
 			releaseAgain()

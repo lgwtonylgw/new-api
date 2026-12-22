@@ -95,8 +95,10 @@ func (e *ParamOverrideReturnError) Error() string {
 	return e.Message
 }
 
-// ParamOverrideRequestValueError distinguishes a request value with the wrong
-// type from an invalid override rule configured on the channel.
+// ParamOverrideRequestValueError reports a valid condition that could not be
+// evaluated because the request carried a value of another type than the rule
+// compares against, for example a string temperature in a numeric gt rule.
+// The request triggered it, so callers report a 400 instead of a channel error.
 type ParamOverrideRequestValueError struct {
 	Path string
 	Err  error
@@ -798,7 +800,8 @@ func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 }
 
 func compareNumeric(jsonValue, targetValue gjson.Result, operator string) (bool, error) {
-	// 只有数字类型才支持数值比较
+	// 只有数字类型才支持数值比较。规则值不是数字是配置错误，
+	// 请求值不是数字是请求错误。
 	if targetValue.Type != gjson.Number {
 		return false, fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)
 	}

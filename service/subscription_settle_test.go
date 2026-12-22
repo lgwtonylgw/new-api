@@ -148,8 +148,7 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 			TokenKey:        "sk-sub-overrun-switch",
 			OriginModelName: "test-model",
 			UserSetting: dto.UserSetting{
-				BillingPreference:   "subscription_first",
-				QuotaWarningEnabled: common.GetPointer(false),
+				BillingPreference: "subscription_first",
 			},
 		}
 		if apiErr := PreConsumeBilling(c, preConsume, info); apiErr != nil {

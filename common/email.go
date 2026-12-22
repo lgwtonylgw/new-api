@@ -13,38 +13,64 @@ import (
 
 var smtpOperationTimeout = 15 * time.Second
 
-func generateMessageID() (string, error) {
-	split := strings.Split(SMTPFrom, "@")
-	if len(split) < 2 {
+// A delivery must use the same server, TLS policy and credentials throughout,
+// even if the administrator edits the mail settings during the handshake.
+type smtpSettings struct {
+	server             string
+	port               int
+	from               string
+	username           string
+	password           string
+	implicitTLS        bool
+	startTLS           bool
+	insecureSkipVerify bool
+	forceLogin         bool
+}
+
+func smtpSettingsSnapshot() smtpSettings {
+	OptionMapRWMutex.RLock()
+	defer OptionMapRWMutex.RUnlock()
+	settings := smtpSettings{
+		server:             SMTPServer,
+		port:               SMTPPort,
+		from:               SMTPFrom,
+		username:           SMTPAccount,
+		password:           SMTPToken,
+		implicitTLS:        SMTPSSLEnabled || (SMTPPort == 465 && !SMTPStartTLSEnabled),
+		startTLS:           SMTPStartTLSEnabled,
+		insecureSkipVerify: SMTPInsecureSkipVerify,
+		forceLogin:         SMTPForceAuthLogin,
+	}
+	if settings.from == "" { // for compatibility
+		settings.from = settings.username
+	}
+	return settings
+}
+
+func generateMessageID(from string) (string, error) {
+	_, domain, ok := strings.Cut(from, "@")
+	if !ok {
 		return "", fmt.Errorf("invalid SMTP account")
 	}
-	domain := strings.Split(SMTPFrom, "@")[1]
 	return fmt.Sprintf("<%d.%s@%s>", time.Now().UnixNano(), GetRandomString(12), domain), nil
 }
 
-func shouldUseSMTPLoginAuth() bool {
-	if SMTPForceAuthLogin {
-		return true
-	}
-	return isOutlookServer(SMTPAccount) || slices.Contains(EmailLoginAuthServerList, SMTPServer)
+func (s smtpSettings) useLoginAuth() bool {
+	return s.forceLogin || isOutlookServer(s.username) || slices.Contains(EmailLoginAuthServerList, s.server)
 }
 
-func getSMTPAuth() smtp.Auth {
-	return AutoSMTPAuth(SMTPAccount, SMTPToken)
+func (s smtpSettings) auth() smtp.Auth {
+	return &smtpAutoAuth{settings: s}
 }
 
-func shouldAuthenticateSMTP() bool {
-	return SMTPAccount != "" && SMTPToken != ""
-}
-
-func smtpTLSConfig() *tls.Config {
+func (s smtpSettings) tlsConfig() *tls.Config {
 	return &tls.Config{
-		ServerName:         SMTPServer,
-		InsecureSkipVerify: SMTPInsecureSkipVerify, // #nosec G402 -- admin-controlled SMTP compatibility option.
+		ServerName:         s.server,
+		InsecureSkipVerify: s.insecureSkipVerify, // #nosec G402 -- admin-controlled SMTP compatibility option.
 	}
 }
 
-func newSMTPClient(addr string) (*smtp.Client, error) {
+func (s smtpSettings) newClient(addr string) (*smtp.Client, error) {
 	dialer := &net.Dialer{Timeout: smtpOperationTimeout}
 	conn, err := dialer.Dial("tcp", addr)
 	if err != nil {
@@ -55,13 +81,13 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 		return nil, err
 	}
 
-	if SMTPSSLEnabled || (SMTPPort == 465 && !SMTPStartTLSEnabled) {
-		tlsConn := tls.Client(conn, smtpTLSConfig())
+	if s.implicitTLS {
+		tlsConn := tls.Client(conn, s.tlsConfig())
 		if err := tlsConn.Handshake(); err != nil {
 			_ = conn.Close()
 			return nil, err
 		}
-		client, err := smtp.NewClient(tlsConn, SMTPServer)
+		client, err := smtp.NewClient(tlsConn, s.server)
 		if err != nil {
 			_ = tlsConn.Close()
 			return nil, err
@@ -69,19 +95,19 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 		return client, nil
 	}
 
-	client, err := smtp.NewClient(conn, SMTPServer)
+	client, err := smtp.NewClient(conn, s.server)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
 
-	if SMTPStartTLSEnabled {
+	if s.startTLS {
 		startTLSSupported, _ := client.Extension("STARTTLS")
 		if !startTLSSupported {
 			_ = client.Close()
 			return nil, fmt.Errorf("SMTP server does not support STARTTLS")
 		}
-		if err := client.StartTLS(smtpTLSConfig()); err != nil {
+		if err := client.StartTLS(s.tlsConfig()); err != nil {
 			_ = client.Close()
 			return nil, err
 		}
@@ -91,14 +117,15 @@ func newSMTPClient(addr string) (*smtp.Client, error) {
 }
 
 func SendEmail(subject string, receiver string, content string) error {
-	if SMTPFrom == "" { // for compatibility
-		SMTPFrom = SMTPAccount
+	settings := smtpSettingsSnapshot()
+	OptionMapRWMutex.RLock()
+	systemName := SystemName
+	OptionMapRWMutex.RUnlock()
+	id, err := generateMessageID(settings.from)
+	if err != nil {
+		return err
 	}
-	id, err2 := generateMessageID()
-	if err2 != nil {
-		return err2
-	}
-	if SMTPServer == "" && SMTPAccount == "" {
+	if settings.server == "" && settings.username == "" {
 		return NewMessage("SMTP server is not configured")
 	}
 	encodedSubject := fmt.Sprintf("=?UTF-8?B?%s?=", base64.StdEncoding.EncodeToString([]byte(subject)))
@@ -108,12 +135,10 @@ func SendEmail(subject string, receiver string, content string) error {
 		"Date: %s\r\n"+
 		"Message-ID: %s\r\n"+ // 添加 Message-ID 头
 		"Content-Type: text/html; charset=UTF-8\r\n\r\n%s\r\n",
-		receiver, SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
-	auth := getSMTPAuth()
-	addr := fmt.Sprintf("%s:%d", SMTPServer, SMTPPort)
+		receiver, systemName, settings.from, encodedSubject, time.Now().Format(time.RFC1123Z), id, content))
+	addr := fmt.Sprintf("%s:%d", settings.server, settings.port)
 	to := strings.Split(receiver, ";")
-	var err error
-	client, err := newSMTPClient(addr)
+	client, err := settings.newClient(addr)
 	if err != nil {
 		if networkError, ok := err.(net.Error); ok && networkError.Timeout() {
 			SysError(LogText("SMTP connection to %s timed out: %s", addr, err.Error()))
@@ -122,12 +147,12 @@ func SendEmail(subject string, receiver string, content string) error {
 		return err
 	}
 	defer client.Close()
-	if shouldAuthenticateSMTP() {
-		if err = client.Auth(auth); err != nil {
+	if settings.username != "" && settings.password != "" {
+		if err = client.Auth(settings.auth()); err != nil {
 			return err
 		}
 	}
-	if err = client.Mail(SMTPFrom); err != nil {
+	if err = client.Mail(settings.from); err != nil {
 		return err
 	}
 	for _, receiver := range to {

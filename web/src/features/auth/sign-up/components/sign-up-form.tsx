@@ -27,6 +27,7 @@ import type { z } from 'zod'
 
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -111,6 +112,8 @@ export function SignUpForm({
       status?.linuxdo_oauth ||
       status?.custom_oauth_providers?.length
     )
+  const registrationEnabled =
+    status?.register_enabled ?? status?.data?.register_enabled ?? true
   const passwordRegisterEnabled = status?.password_register_enabled !== false
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -245,6 +248,16 @@ export function SignUpForm({
     } finally {
       setIsWeChatSubmitting(false)
     }
+  }
+
+  if (!registrationEnabled) {
+    return (
+      <Alert>
+        <AlertDescription>
+          {t('New user registration has been disabled by administrator')}
+        </AlertDescription>
+      </Alert>
+    )
   }
 
   let verificationCodeAction: ReactNode = t('Send code')
