@@ -16,6 +16,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClaudeAttemptsKeepRequestMappingAcrossResolvedVersions(t *testing.T) {
+	now := time.Now()
+	store := newAttemptStore(4)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "public", RelayFormat: types.RelayFormatClaude, IsStream: true,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 11, UpstreamModelName: "alias"},
+	}
+	for _, failed := range []bool{true, false} {
+		info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-time.Second), UpstreamModel: "alias"}
+		var apiErr *types.NewAPIError
+		if failed {
+			apiErr = types.InitOpenAIError("server_error", 502)
+		} else {
+			info.UpstreamModelName = "resolved-version"
+		}
+		store.finish(context.Background(), info, "A", apiErr, now)
+	}
+	rows := store.snapshot(now, time.Minute).Rows
+	require.Len(t, rows, 1)
+	assert.Equal(t, "alias", rows[0].UpstreamModel)
+	assert.Equal(t, 2, rows[0].Attempts)
+	assert.Equal(t, 1, rows[0].Failures)
+}
+
 func TestChannelAttemptsAcrossRetry(t *testing.T) {
 	hotBuckets.Clear()
 	t.Cleanup(hotBuckets.Clear)

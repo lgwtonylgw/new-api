@@ -237,6 +237,10 @@ func PreviewModelPricing(name string, draft PricingValues) (PricingValues, error
 }
 
 func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
+	return getModelPricingSnapshot(names, false)
+}
+
+func getModelPricingSnapshot(names []string, includeSingleProvider bool) (*ModelPricingSnapshot, error) {
 	values, _, _, err := readModelPricingMaps(DB)
 	if err != nil {
 		return nil, err
@@ -286,7 +290,7 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 		}
 		plugins := generation.PluginsByModel(name)
 		configuredVariants, _ := configured[billing_setting.PluginBillingExprOption].(map[string]any)
-		if len(plugins) >= 2 || len(configuredVariants) > 0 {
+		if len(plugins) >= 2 || len(configuredVariants) > 0 || (includeSingleProvider && len(plugins) == 1) {
 			keys := make(map[string]bool, len(plugins)+len(configuredVariants))
 			for _, plugin := range plugins {
 				keys[plugin.Meta.Key] = true
@@ -419,7 +423,9 @@ func GetModelPricingIssues(pluginKey string) ([]ModelPricingIssue, error) {
 	if len(names) == 0 {
 		return issues, nil
 	}
-	snapshot, err := GetModelPricingSnapshot(slices.Collect(maps.Keys(names)))
+	// A single provider needs the same compatibility checks as a shared
+	// model, even though the editor does not show a provider selector.
+	snapshot, err := getModelPricingSnapshot(slices.Collect(maps.Keys(names)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -437,10 +443,15 @@ func GetModelPricingIssues(pluginKey string) ([]ModelPricingIssue, error) {
 				continue
 			case variant.Stale:
 				reason = ModelPricingIssueStale
-			case !served[entry.ModelName], variant.Compatible:
+			case !served[entry.ModelName]:
 				continue
-			// fixed() marks ordinary channel pricing: the provider has no task price.
-			case variant.Effective != "" && !billingexpr.UsesFixedPricing(variant.Effective):
+			// fixed() is ordinary channel pricing, even if its expression
+			// references no task usage fields and passes the schema check.
+			case variant.Effective != "" && billingexpr.UsesFixedPricing(variant.Effective):
+				reason = ModelPricingIssueUnconfigured
+			case variant.Compatible:
+				continue
+			case variant.Effective != "":
 				reason = ModelPricingIssueIncompatible
 			case perCall:
 				continue

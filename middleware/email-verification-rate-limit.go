@@ -114,6 +114,7 @@ func EmailVerificationAddressRateLimit(c *gin.Context, email string) bool {
 			return allowed
 		}
 	}
+	inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
 	if !inMemoryRateLimiter.Request(addressKey, EmailAddressMaxRequests, EmailAddressDuration) {
 		writeEmailVerificationRateLimited(c, EmailAddressDuration)
 		return false

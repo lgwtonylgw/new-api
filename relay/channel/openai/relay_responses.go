@@ -78,6 +78,8 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
+	var firstFailure *types.NewAPIError
+	var sentEvent, hasOutput bool
 
 	helper.StreamScannerHandlerForBilling(c, resp, info, func(data string, sr *helper.StreamResult) {
 
@@ -91,12 +93,27 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
+		if streamResponse.Type == "" && gjson.Get(data, "error").IsObject() {
+			streamResponse.Type = "error"
+		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if streamResponse.Delta != "" || streamResponse.Type == dto.ResponsesOutputTypeItemDone ||
+			streamResponse.Item != nil && (streamResponse.Item.Name != "" || len(streamResponse.Item.Arguments) > 0) ||
+			streamResponse.Response != nil && len(streamResponse.Response.Output) > 0 {
+			hasOutput = true
+		}
+		if !sentEvent && !hasOutput && info.StreamStatus.ResponseFailed() && info.ChannelSetting.NoChargeEmptyFailure {
+			firstFailure = types.NewErrorWithStatusCode(fmt.Errorf("upstream responses stream failed before output"), types.ErrorCodeEmptyResponse, http.StatusBadGateway)
+			// Observe already captured the provider's error code for health reporting.
+			sr.Stop(nil)
+			return
+		}
 		// Keep observing billing events after disconnect, but only a terminal
 		// frame actually flushed to the client may override cancellation.
 		if c.Request.Context().Err() != nil {
 			return
 		}
+		sentEvent = true
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			if c.Request.Context().Err() == nil {
 				sr.Stop(err)
@@ -109,8 +126,18 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 	})
 
+	if firstFailure != nil {
+		return nil, firstFailure
+	}
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
+	if c.Request.Context().Err() == nil && info.StreamStatus.OutcomeSnapshot().MissingTerminal() && !info.StreamStatus.EndedWithoutEvent() {
+		info.StreamStatus.MarkFailed(string(types.ErrorCodeBadResponseBody), "server_error", http.StatusBadGateway)
+		_ = helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "error"}, `{"type":"error","code":"server_error","message":"upstream stream interrupted"}`)
+	}
+	if sentEvent && !hasOutput && info.StreamStatus.ResponseFailed() && info.ChannelSetting.NoChargeEmptyFailure && c.Request.Context().Err() == nil {
+		return nil, types.NewErrorWithStatusCode(fmt.Errorf("upstream responses stream failed before output"), types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
 	return accumulator.Finish(), nil
 }
 

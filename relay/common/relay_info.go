@@ -84,9 +84,10 @@ type TokenCountMeta struct {
 // AttemptTiming belongs to the current upstream HTTP call only. FirstData
 // tracks the first non-empty SSE data frame, not necessarily a visible token.
 type AttemptTiming struct {
-	Started   time.Time
-	FirstData time.Time
-	Status    int
+	UpstreamModel string
+	Started       time.Time
+	FirstData     time.Time
+	Status        int
 }
 
 type RelayInfo struct {

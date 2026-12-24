@@ -336,6 +336,58 @@ func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {
 	}
 }
 
+func TestNativeResponsesFailureWithoutOutput(t *testing.T) {
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	for _, started := range []bool{false, true} {
+		body := "data: " + `{"type":"response.failed","response":{"status":"failed","error":{"type":"server_error","message":"overloaded"}}}` + "\n\n"
+		if started {
+			body = "data: " + `{"type":"response.created","response":{"id":"resp_test","status":"in_progress"}}` + "\n\n" + body
+		}
+		c, w, resp, info := newResponsesChatTestContext(t, body, true)
+		info.RelayFormat = types.RelayFormatOpenAIResponses
+		info.ChannelSetting.NoChargeEmptyFailure = true
+		usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
+		require.NotNil(t, apiErr)
+		assert.Nil(t, usage)
+		assert.Equal(t, started, types.IsSkipRetryError(apiErr))
+		assert.Equal(t, started, c.Writer.Written())
+		assert.NotContains(t, w.Body.String(), "[DONE]")
+	}
+}
+
+func TestInterruptedStreamDoesNotFinalizeConversions(t *testing.T) {
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	responses := "data: " + `{"type":"response.created","response":{"id":"resp_cut","status":"in_progress","model":"gpt-test"}}` + "\n\n" +
+		"data: " + `{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"partial"}` + "\n\n"
+	chat := "data: " + `{"id":"chat_1","choices":[{"index":0,"delta":{"content":"partial"}}]}` + "\n\n"
+	for _, tc := range []struct {
+		name, body, want string
+		format           types.RelayFormat
+		handle           func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+	}{
+		{"native responses", responses, "event: error", types.RelayFormatOpenAIResponses, OaiResponsesStreamHandler},
+		{"responses to chat", responses, `"error"`, types.RelayFormatOpenAI, OaiResponsesToChatStreamHandler},
+		{"chat to responses", chat, "event: response.failed", types.RelayFormatOpenAIResponses, OaiChatToResponsesStreamHandler},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w, resp, info := newResponsesChatTestContext(t, tc.body, true)
+			info.RelayFormat = tc.format
+			usage, apiErr := tc.handle(c, info, resp)
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.True(t, info.StreamStatus.ResponseFailed())
+			assert.Contains(t, w.Body.String(), tc.want)
+			assert.Contains(t, w.Body.String(), "partial")
+			assert.NotContains(t, w.Body.String(), "response.completed")
+			assert.NotContains(t, w.Body.String(), "[DONE]")
+		})
+	}
+}
+
 func TestEmptyUpstreamBeforeStreamFinalization(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	old := constant.StreamingTimeout

@@ -43,11 +43,13 @@ func TestChannelHealthHTTPAttemptAndReport(t *testing.T) {
 		RelayFormat:     types.RelayFormatClaude,
 		OriginModelName: "health-report-test",
 		UsingGroup:      "test",
-		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 71054, ApiKey: "private-test-value"},
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 71054, ApiKey: "private-test-value", UpstreamModelName: "mapped-alias"},
 	}
 	resp, err := channel.DoRequest(ctx, req, info)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
+	require.Equal(t, "mapped-alias", info.AttemptTiming.UpstreamModel)
+	info.UpstreamModelName = "resolved-version"
 	perfmetrics.RecordChannelAttempt(ctx.Request.Context(), info, "test-channel", types.InitOpenAIError("server_error", resp.StatusCode))
 
 	recorder := httptest.NewRecorder()
@@ -63,6 +65,7 @@ func TestChannelHealthHTTPAttemptAndReport(t *testing.T) {
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &report))
 	for _, row := range report.Data.Rows {
 		if row.ChannelID == 71054 && row.Model == "health-report-test" {
+			assert.Equal(t, "mapped-alias", row.UpstreamModel)
 			assert.Positive(t, row.Failures)
 			assert.Equal(t, row.Attempts, row.Failures)
 			assert.Equal(t, http.StatusBadGateway, row.LastStatus)

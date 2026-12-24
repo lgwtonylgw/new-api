@@ -279,6 +279,24 @@ func Done(c *gin.Context) {
 	_ = StringData(c, "[DONE]")
 }
 
+// ReportStreamInterruption preserves settlement for partial output. A reply
+// already delivered in part must never be replayed or closed as a success.
+func ReportStreamInterruption(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	if apiErr == nil {
+		apiErr = types.NewErrorWithStatusCode(errors.New("upstream stream interrupted"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
+	info.StreamStatus.MarkFailed(string(apiErr.GetErrorCode()), apiErr.ToOpenAIError().Type, apiErr.StatusCode)
+	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	if info.RelayFormat == types.RelayFormatClaude {
+		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiErr.ToClaudeError()})
+		return
+	}
+	_ = ObjectData(c, gin.H{"error": apiErr.ToOpenAIError()})
+}
+
 // StreamErrorData ends a stream whose response has already started with an
 // error event in the client's protocol, and records the failure on the
 // response stream status.

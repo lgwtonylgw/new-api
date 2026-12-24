@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"time"
 
@@ -26,7 +27,41 @@ func newGormConfig(prepareStmt bool) *gorm.Config {
 	return &gorm.Config{
 		PrepareStmt: prepareStmt,
 		Logger:      newGormLogger(os.Stdout),
+		Plugins:     map[string]gorm.Plugin{"query_outage": queryOutagePlugin{}},
 	}
+}
+
+// Keep the driver error available to errors.Is/As without returning the
+// database address to clients. Validation errors and not-found are unchanged.
+type queryOutageError struct {
+	cause error
+}
+
+const queryOutageMessage = "Database error, please contact the administrator"
+
+func (e queryOutageError) Error() string { return queryOutageMessage }
+func (e queryOutageError) Unwrap() []error {
+	return []error{common.NewMessage(queryOutageMessage), e.cause}
+}
+
+type queryOutagePlugin struct{}
+
+func (queryOutagePlugin) Name() string { return "query_outage" }
+
+func (queryOutagePlugin) Initialize(db *gorm.DB) error {
+	mask := func(tx *gorm.DB) {
+		if tx.Error == nil {
+			return
+		}
+		var networkError *net.OpError
+		if errors.As(tx.Error, &networkError) {
+			tx.Error = queryOutageError{cause: tx.Error}
+		}
+	}
+	if err := db.Callback().Query().After("gorm:query").Register("newapi:query_outage", mask); err != nil {
+		return err
+	}
+	return db.Callback().Row().After("gorm:row").Register("newapi:row_outage", mask)
 }
 
 func newGormLogger(w io.Writer) logger.Interface {

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/tokenkit"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
@@ -121,9 +122,19 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
+	var streamErr *types.NewAPIError
+	var hasOutput, sentFrame bool
 
 	helper.StreamScannerHandlerForBilling(c, resp, info, func(data string, sr *helper.StreamResult) {
+		output, apiErr := observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
+		if apiErr != nil {
+			streamErr = apiErr
+			sr.Stop(apiErr)
+			return
+		}
+		hasOutput = hasOutput || output
 		if lastStreamData != "" && c.Request.Context().Err() == nil {
+			sentFrame = true
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
 				if c.Request.Context().Err() == nil {
@@ -137,7 +148,6 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 
 			lastStreamData = data
-			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
 			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
 				sr.Error(err)
@@ -146,8 +156,21 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 
 	info.StreamStatus.RequireTerminal()
-	// Return before estimating usage or finalizing a reply with no data frames.
-	if info.IsPlayground && lastStreamData == "" {
+	if !hasOutput && !info.PerformanceBusinessRejection && c.Request.Context().Err() == nil &&
+		info.StreamStatus.EndReason != relaycommon.StreamEndReasonPingFail {
+		if streamErr != nil {
+			if sentFrame {
+				types.ErrOptionWithSkipRetry()(streamErr)
+			}
+			return nil, streamErr
+		}
+		if !info.StreamStatus.EndedWithoutEvent() {
+			// Metadata-only streams (role, empty delta or usage) carried no answer.
+			info.StreamStatus.MarkNoEvent("", c.Writer.Size())
+		}
+	}
+	// Playground requests also reject streams consisting only of metadata.
+	if info.IsPlayground && (lastStreamData == "" || info.StreamStatus.EndedWithoutEvent()) {
 		apiErr := types.NewErrorWithStatusCode(
 			fmt.Errorf("upstream returned an empty chat stream"),
 			types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry(),
@@ -157,6 +180,9 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		if sentFrame {
+			types.ErrOptionWithSkipRetry()(apiErr)
+		}
 		return nil, apiErr
 	}
 	// 处理最后的响应
@@ -214,6 +240,13 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	if c.Request.Context().Err() == nil {
+		if streamErr != nil || !info.StreamStatus.Successful() {
+			if info.RelayFormat != types.RelayFormatOpenAI && lastStreamData != "" {
+				_ = HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
+			}
+			helper.ReportStreamInterruption(c, info, streamErr)
+			return usage, nil
+		}
 		HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
 	}
 
@@ -222,12 +255,23 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 // observeStreamChoices collects billable function call names and records the
 // finish reason facts used by health sampling from one parsed chunk.
-func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[string]struct{}, names *[]string) {
-	var streamResponse dto.ChatCompletionsStreamResponse
-	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-		return
+func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[string]struct{}, names *[]string) (bool, *types.NewAPIError) {
+	var streamResponse struct {
+		dto.ChatCompletionsStreamResponse
+		Error any `json:"error"`
 	}
+	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
+		return false, types.NewOpenAIError(fmt.Errorf("invalid upstream stream frame"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+	}
+	if upstream := dto.GetOpenAIError(streamResponse.Error); upstream != nil {
+		return false, types.WithOpenAIError(*upstream, http.StatusBadGateway)
+	}
+	hasOutput := false
 	for _, choice := range streamResponse.Choices {
+		delta := choice.Delta
+		if delta.GetContentString() != "" || delta.GetReasoningContent() != "" || len(delta.ToolCalls) != 0 {
+			hasOutput = true
+		}
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
 			if *choice.FinishReason == constant.FinishReasonContentFilter {
 				info.PerformanceBusinessRejection = true
@@ -270,6 +314,18 @@ func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[str
 			*names = append(*names, name)
 		}
 	}
+	// Legacy completions and provider extensions are not present in the chat DTO.
+	if !hasOutput {
+		for _, choice := range gjson.Get(data, "choices").Array() {
+			if choice.Get("text").String() != "" || choice.Get("delta.function_call").IsObject() ||
+				choice.Get("delta.audio.data").String() != "" || choice.Get("delta.refusal").String() != "" ||
+				choice.Get("delta.images.#").Int() > 0 {
+				hasOutput = true
+				break
+			}
+		}
+	}
+	return hasOutput, nil
 }
 
 func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {

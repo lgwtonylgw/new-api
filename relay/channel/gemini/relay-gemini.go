@@ -322,6 +322,18 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
 	var grounding geminiGroundingCounter
 	responseText := strings.Builder{}
+	candidates := make(map[int64]bool)
+	expected := 1
+	switch request := info.Request.(type) {
+	case *dto.GeminiChatRequest:
+		if request != nil && request.GenerationConfig.CandidateCount != nil {
+			expected = max(expected, *request.GenerationConfig.CandidateCount)
+		}
+	case *dto.GeneralOpenAIRequest:
+		if request != nil && request.N != nil {
+			expected = max(expected, *request.N)
+		}
+	}
 
 	helper.StreamScannerHandlerForBilling(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var geminiResponse dto.GeminiChatResponse
@@ -337,6 +349,9 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		}
 		info.ObserveResponseModel(gjson.Get(data, "modelVersion").Str)
 		for _, candidate := range geminiResponse.Candidates {
+			if _, seen := candidates[candidate.Index]; !seen {
+				candidates[candidate.Index] = false
+			}
 			if candidate.FinishReason == nil || *candidate.FinishReason == "" || *candidate.FinishReason == "FINISH_REASON_UNSPECIFIED" {
 				continue
 			}
@@ -344,7 +359,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 				info.PerformanceBusinessRejection = true
 			}
-			info.StreamStatus.MarkCompleted()
+			candidates[candidate.Index] = true
 		}
 
 		// Commit on every frame so a client abort keeps the queries seen so far.
@@ -394,7 +409,26 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	}
 
 	if streamErr != nil {
-		return usage, types.NewOpenAIError(streamErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+		apiErr := types.NewOpenAIError(streamErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+		if c.Writer.Written() {
+			types.ErrOptionWithSkipRetry()(apiErr)
+		}
+		return usage, apiErr
+	}
+	if !isGeminiDownstreamStop(c, info) && !info.PerformanceBusinessRejection && !info.StreamStatus.EndedWithoutEvent() {
+		// Do not finalize unfinished choices as "stop" after another choice finished.
+		complete := len(candidates) >= expected
+		for _, finished := range candidates {
+			complete = complete && finished
+		}
+		if complete && info.StreamStatus.IsNormalEnd() {
+			info.StreamStatus.MarkCompleted()
+		} else if len(candidates) > 1 || expected > 1 || info.StreamStatus.EndReason != relaycommon.StreamEndReasonDone {
+			info.StreamStatus.MarkFailed(string(types.ErrorCodeBadResponseBody), "server_error", http.StatusBadGateway)
+			if info.RelayFormat == types.RelayFormatGemini {
+				helper.ReportStreamInterruption(c, info, nil)
+			}
+		}
 	}
 	if info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
 		logger.LogWarn(c, common.LogText("Gemini stream ended unexpectedly: %s", info.StreamStatus.Summary()))
@@ -471,6 +505,10 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 		return usage, err
 	}
 	if isGeminiDownstreamStop(c, info) {
+		return usage, nil
+	}
+	if info.StreamStatus.ResponseFailed() {
+		helper.ReportStreamInterruption(c, info, nil)
 		return usage, nil
 	}
 	remaining, finalErr := state.Finalize(info.UpstreamModelName)

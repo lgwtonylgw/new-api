@@ -67,6 +67,32 @@ func TestClaudeStreamFinalUsageEstimatesOnlyUncountedUsage(t *testing.T) {
 	}
 }
 
+func TestClaudeStreamTruncatedAfterOutput(t *testing.T) {
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	body := "data: " + `{"type":"message_start","message":{"id":"msg_1","model":"claude-test","usage":{"input_tokens":42}}}` + "\n\n" +
+		"data: " + `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"partial"}}` + "\n\n"
+	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatClaude, types.RelayFormatOpenAIResponses} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{RelayFormat: format, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-test"}}
+		handler := ClaudeStreamHandler
+		if format == types.RelayFormatOpenAIResponses {
+			handler = ClaudeResponsesStreamHandler
+		}
+		usage, apiErr := handler(c, &http.Response{Body: io.NopCloser(strings.NewReader(body))}, info)
+		require.Nil(t, apiErr)
+		require.NotNil(t, usage)
+		assert.True(t, info.StreamStatus.ResponseFailed(), format)
+		assert.Contains(t, w.Body.String(), "partial")
+		assert.Contains(t, w.Body.String(), `"error"`)
+		assert.NotContains(t, w.Body.String(), "response.completed")
+		assert.NotContains(t, w.Body.String(), "[DONE]")
+	}
+}
+
 func TestClaudeStreamErrorRetriesOnlyBeforeTheClientGotEvents(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previousTimeout := constant.StreamingTimeout

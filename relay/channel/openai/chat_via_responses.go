@@ -297,7 +297,8 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
 		}
-		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
+		service.ObserveResponsesOutcome(info, &streamResp)
+		if info.StreamStatus.ResponseFailed() {
 			upstreamFailed = true
 			if streamResp.Response != nil {
 				failedUsage = streamResp.Response.Usage
@@ -329,10 +330,14 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
+	info.StreamStatus.RequireTerminal()
 	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
 		return nil, apiErr
 	}
 	if streamErr != nil {
+		if c.Writer.Written() {
+			types.ErrOptionWithSkipRetry()(streamErr)
+		}
 		if !upstreamFailed || state.UsageText() == "" {
 			return nil, streamErr
 		}
@@ -364,11 +369,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 		logger.LogError(c, common.LogText("responses stream failed after output was delivered, billing the delivered output: %s", streamErr.Error()))
 		streamErr.SetMessage(common.MessageWithRequestId(streamErr.Error(), c.GetString(common.RequestIdKey)))
-		if info.RelayFormat == types.RelayFormatClaude {
-			c.JSON(streamErr.StatusCode, gin.H{"type": "error", "error": streamErr.ToClaudeError()})
-		} else {
-			c.JSON(streamErr.StatusCode, gin.H{"error": streamErr.ToOpenAIError()})
-		}
+		helper.ReportStreamInterruption(c, info, streamErr)
 		return usage, nil
 	}
 
@@ -383,6 +384,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
 	}
 	if c.Request.Context().Err() != nil || info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
+		return usage, nil
+	}
+	if info.StreamStatus.OutcomeSnapshot().MissingTerminal() {
+		helper.ReportStreamInterruption(c, info, nil)
 		return usage, nil
 	}
 

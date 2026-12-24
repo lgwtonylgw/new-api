@@ -133,7 +133,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 		var errorResp dto.OpenAITextResponse
 		if err := common.UnmarshalJsonStr(data, &errorResp); err == nil {
-			if oaiError := errorResp.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
+			if oaiError := errorResp.GetOpenAIError(); oaiError != nil {
 				if failResponsesStream(fmt.Errorf("%s", oaiError.Message)) {
 					// The client got response.failed, so the request is never
 					// retried; the recorded error keeps the stream failed.
@@ -141,7 +141,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 					sr.Stop(upstreamFailure)
 					return
 				}
-				streamErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
+				streamErr = types.WithOpenAIError(*oaiError, http.StatusBadGateway)
 				stopStream(sr, streamErr)
 				return
 			}
@@ -161,6 +161,9 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 
 		info.ObserveResponseModel(chunk.Model)
+		if chunk.IsFinished() {
+			info.StreamStatus.MarkCompleted()
+		}
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &chunk)
 		if err != nil {
 			if failResponsesStream(err) {
@@ -189,6 +192,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
+	info.StreamStatus.RequireTerminal()
 	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
 		return nil, apiErr
 	}
@@ -215,6 +219,17 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	}
 	if c.Request.Context().Err() != nil || info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone {
 		return usage, nil
+	}
+	if upstreamFailure != nil {
+		return usage, nil
+	}
+	if info.StreamStatus.OutcomeSnapshot().MissingTerminal() && !info.StreamStatus.EndedWithoutEvent() {
+		failure := fmt.Errorf("upstream stream interrupted")
+		info.StreamStatus.MarkFailed(string(types.ErrorCodeBadResponseBody), "server_error", http.StatusBadGateway)
+		if !failResponsesStream(failure) {
+			return nil, types.NewOpenAIError(failure, types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		return usage, streamErr
 	}
 
 	finalResults, err := service.FinalizeStreamResponse(c, info, state)

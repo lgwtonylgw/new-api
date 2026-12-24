@@ -101,7 +101,10 @@ func (s *attemptStore) finish(ctx context.Context, info *relaycommon.RelayInfo, 
 
 	// Clone bounded labels so an input model substring cannot retain the entire
 	// request buffer. Never retain the request, credentials, or error text.
-	upstream := info.GetUpstreamModelName()
+	upstream := timing.UpstreamModel
+	if upstream == "" {
+		upstream = info.GetUpstreamModelName()
+	}
 	if len(info.OriginModelName) > 512 || len(upstream) > 512 || len(name) > 512 || len(info.UsingGroup) > 512 {
 		return
 	}

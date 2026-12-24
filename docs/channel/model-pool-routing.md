@@ -3,7 +3,7 @@
 ## 30 秒接手
 
 - **交互参考**　打开 [离线 HTML 交互稿](model-pool-prototype.html)，依次查看健康监测、渠道详情、模型池和调度演练。内置 12 条模拟渠道，无外部请求。界面用简化的双指标公式演示 30 秒与 10 秒的取舍，第 5 节保留正式方案的四维指标。独立 HTML 用于评审，正式接入时复用现有 React 组件及多语言体系。
-- **状态**　基于 `665a31702` 正在实施首期只读监测。已有 HTTP 转发尝试统计、单实例查询和渠道页弹窗，尚未上线。第 4～5 节为目标设计，实际进度见第 6 节。换分支后用函数名重新定位，先检查 `git status --short --branch` 和 `git log -1 --oneline`。
+- **状态**　基于 `545de41e3` 修复了流式失败判定和模型别名统计。已有 HTTP 转发尝试统计、单实例查询和渠道页弹窗。尚未部署，健康数据仍不参与选路。第 4～5 节为目标设计，实际进度见第 6 节。换分支后用函数名重新定位，先检查 `git status --short --branch` 和 `git log -1 --oneline`。
 - **目标**　新用户优先获得稳定、快速的响应。老用户尽量沿用原线路。上游故障时，在安全且有权限的范围内切到最可靠的独立备选。性能相近再比较成本。
 - **下一项工作**　继续 P0.2 和 P0.3。先补全跨实例时间桶、数据新鲜度、真正有效输出的首字判断，再把摘要接入渠道卡片、表格与模型池。保留已有请求终态统计。监测本身不改变选路、重试预算、粘性或价格。启用无输出免扣时，空流在发送结束标志前进入原有重试流程。
 - **阅读顺序**　先读 [根目录 AGENTS.md](../../AGENTS.md)。后端先看第 2～3 节，页面看第 4 节，调度看第 5～6 节，验收与接力看第 7 节。本文不依赖原聊天、截图或项目外的文件。
@@ -39,7 +39,7 @@
 | 每次尝试 | `controller/relay.go::Relay` 循环内有选路、转发、重试决策。重试取渠道还会经过 `getChannel` 与 `CacheGetRandomSatisfiedChannel`，仅改首次选路会漏掉重试 |
 | 错误与决策 | `service/relay_error.go::DecideRelayRetry`、`ProcessChannelError` 和 `service/request_policy.go`。检查旧自动禁用规则，避免模型级故障先触发整条渠道停用 |
 | 粘性 | `service/channel_affinity.go`、`service/request_policy.go::EffectiveSessionMode`、`setting/operation_setting/channel_affinity_setting.go`。旧规则 SkipRetryOnFailure 可解析为 strict。默认 Codex、Claude 规则有此设置，实际管理端可覆盖 |
-| 结果判定 | `pkg/perf_metrics/outcome.go::ClassifyRelayOutcome` 已区分成功、失败、忽略及流式终态。`MarkRequestPolicySuccess` 与 HTTP 状态判定各有用途。当前中间件以 HTTP 状态小于 400 作为调用 RecordChannelAffinity 的条件，异常断流仍需单独测试 |
+| 结果判定 | `pkg/perf_metrics/outcome.go::ClassifyRelayOutcome` 区分成功、失败和忽略。健康统计与会话策略共用 `StreamOutcome.MissingTerminal`。HTTP 200 后异常断流时，`StreamStatus.Successful` 会阻止成功绑定。已输出部分内容时保留结算，向客户端报告中断，禁止重放 |
 | 性能数据 | `pkg/perf_metrics/metrics.go::RecordRelayResult` 按请求最终结果记一次，`RecordTaskResult` 按任务终态记录。参看 `pkg/perf_metrics/types.go`、`model/perf_metric.go` 和 `controller/perf_metrics.go`。现有模型、分组聚合无法还原每条渠道的失败尝试 |
 | 主动测试 | `controller/channel-test.go::testChannelForHealthCheck` 使用渠道测试模型或回退模型。一次测试不能代表所有具体模型的真实质量 |
 | 管理接口 | `router/channel-router.go::handlePermissionRoute` 同时声明令牌权限与 Casbin 权限。新增管理数据复用此模式，读、写分权，防止公开模型页暴露上游信息 |
@@ -142,6 +142,8 @@
 |---|---|---|
 | 首版已实现 | P0.1 采集 | 共享 HTTP 文本转发按尝试独立记录，保留请求级统计。首帧与有效输出的差异见第 2 节 |
 | 已修复 | 空流与统计 | 上游只发 `[DONE]` 或没有事件即结束，计为失败，不写成功粘性。客户端主动取消继续排除。无输出免扣开关决定是否走失败退款流程，关闭时沿用原结算方式。首帧、平均耗时已区分成功和失败样本 |
+| 已修复 | 错误帧和中途断流 | OpenAI Chat 的流内错误在转发前识别。只有角色、空增量或用量的流按无输出处理。已收到有效内容后断流，保留已交付用量，不补正常结束。Gemini 按候选编号确认结束，禁止用已完成的一个候选覆盖其他未完成候选 |
+| 已修复 | 别名聚合 | `relay/channel/api_request.go` 在发送时保存上游映射模型。健康样本使用此名称，Claude 返回的实际版本仍可用于响应诊断 |
 | 部分实现 | P0.2 查询 | 已有受权限保护的单实例内存查询。待做持久聚合、多节点协同、数据新鲜度与配置版本隔离 |
 | 部分实现 | P0.3 页面 | 渠道页已有只读健康弹窗。待做卡片与列表摘要、健康总览、渠道详情、模型池详情和趋势图 |
 | 待开发 | P0.4 模拟 | 选 2～3 个高流量文本模型，记录实际与推荐选路及原因，建议覆盖 7 天和完整高峰。不能复制客户请求到其他上游，模拟不能证明未选线路必然成功 |
@@ -177,3 +179,4 @@
 | `665a31702` | 业务梳理、源码入口核对、交接文档、离线 HTML 交互稿 | 已用 jsdom 验证筛选、详情、模型池和演练。未验证真实浏览器布局，未接入线上服务。供应商映射、上游倍率来源、容量、阈值与数据保留期仍需核对 | P0.1，从 A 失败、B 成功的场景开始 |
 | `665a31702` 后的工作区 | 首版只读监测，从实际 HTTP 发送到管理员查询及页面 | 采集、HTTP 模拟上游、权限注册、未登录拦截与前端交互测试。controller 和 router 整包有 8 个失败测试，在未修改基线上复现。未部署、未用真实上游验证 | P0.2 和 P0.3，先校准首帧与有效首字，保持自动调度关闭 |
 | 工作区回归修复 | 空流计费、结束顺序、成功与失败耗时分列、Gemini 按候选结束、余额提醒 | 本地双渠道验证主渠道空流时无重试退款、有重试接管且仅结算一次。SQLite、MySQL、PostgreSQL 验证额度更新与退款。未部署 | 继续 P0.2 和 P0.3，保留主动探测与客户样本隔离 |
+| `545de41e3` 后的工作区 | 错误帧、元数据空流、跨协议中断、Gemini 部分候选未完成、Claude 别名聚合，修复前序回归用例 | 本地模拟上游验证未输出退款、部分输出只结算一次及粘性保留。执行 `go test -count=1 ./controller -run '^(TestAuditDatabaseMatrix\|TestLogExportDatabaseMatrix)$'`，SQLite 3.50.4、MySQL 8.0.41、PostgreSQL 16.16 通过。未测 ClickHouse，未连真实上游 | 继续 P0.2 和 P0.3。区分首帧与首个有效输出，保持现有重试预算和原选路策略 |

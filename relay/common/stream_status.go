@@ -56,8 +56,8 @@ type StreamStatus struct {
 	incompleteReason string
 	expectsTerminal  bool
 
-	// noEvent records that the upstream ended the stream without a single data
-	// event; nonEventText keeps the start of what it sent instead, and
+	// noEvent records a stream with no usable events (including a chat stream
+	// containing only metadata); nonEventText keeps the start of non-SSE text, and
 	// noEventWritten the size of the client response at that point.
 	noEvent        bool
 	nonEventText   string
@@ -123,6 +123,21 @@ func (s *StreamStatus) MarkCompleted() {
 	s.markTerminal(ResponseOutcomeCompleted, "")
 }
 
+// MissingTerminal distinguishes a clean protocol end from a bare transport EOF.
+func (o StreamOutcome) MissingTerminal() bool {
+	return o.ExpectsTerminal && o.Response == ResponseOutcomeUnknown && o.EndReason != StreamEndReasonDone
+}
+
+// Successful requires a complete response before a session can bind to this channel.
+func (s *StreamStatus) Successful() bool {
+	if s == nil {
+		return true
+	}
+	o := s.OutcomeSnapshot()
+	return s.IsNormalEnd() && !s.EndedWithoutEvent() && !o.HasErrors && !o.MissingTerminal() &&
+		(o.Response == ResponseOutcomeUnknown || o.Response == ResponseOutcomeCompleted)
+}
+
 func (s *StreamStatus) MarkIncomplete(reason string) {
 	s.markTerminal(ResponseOutcomeIncomplete, reason)
 }
@@ -164,7 +179,7 @@ func (s *StreamStatus) MarkFailed(code, errorType string, status int) {
 	}
 }
 
-// MarkNoEvent records that the stream carried no data event, with the start
+// MarkNoEvent records that the stream carried no usable event, with the start
 // of any other text the upstream sent, such as a JSON error body, and the
 // size of the client response when the stream ended.
 func (s *StreamStatus) MarkNoEvent(nonEventText string, written int) {
@@ -191,7 +206,7 @@ func (s *StreamStatus) WroteAfterNoEvent(written int) bool {
 }
 
 // EndedWithoutEvent reports whether the upstream ended the stream before
-// sending a single data event. A client that left first does not count,
+// sending a usable event. A client that left first does not count,
 // because the upstream may still have been working on the request.
 func (s *StreamStatus) EndedWithoutEvent() bool {
 	if s == nil {

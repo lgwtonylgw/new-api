@@ -789,6 +789,27 @@ func TestGeminiHTTPStreamDeliversEachCandidateOnce(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(w.Body.String(), "[DONE]"))
 }
 
+func TestGeminiCandidateInterruptedDoesNotSynthesizeSuccess(t *testing.T) {
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	for _, end := range []string{"", "data: [DONE]\n\n"} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini"}}
+		body := `data: {"candidates":[{"index":0,"content":{"parts":[{"text":"first"}]},"finishReason":"STOP"},{"index":1,"content":{"parts":[{"text":"unfinished"}]}}]}` + "\n\n" + end
+		usage, err := GeminiChatStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))})
+		require.Nil(t, err)
+		require.NotNil(t, usage)
+		assert.True(t, info.StreamStatus.ResponseFailed())
+		assert.Contains(t, w.Body.String(), "unfinished")
+		assert.Contains(t, w.Body.String(), `"error"`)
+		assert.Equal(t, 1, strings.Count(w.Body.String(), `"finish_reason":"stop"`))
+		assert.NotContains(t, w.Body.String(), "[DONE]")
+	}
+}
+
 func TestEmptyGeminiStreamCanRetryBeforeConversion(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	old := constant.StreamingTimeout

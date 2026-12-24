@@ -162,7 +162,7 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 	ss := relayInfo.StreamStatus
 	status := "ok"
 	emptyFailure := ss.EndedWithoutEvent()
-	if !ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() || emptyFailure {
+	if !ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() || emptyFailure || ss.OutcomeSnapshot().MissingTerminal() {
 		status = "error"
 	}
 	if emptyFailure {

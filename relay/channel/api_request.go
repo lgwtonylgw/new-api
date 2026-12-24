@@ -486,7 +486,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
-	info.AttemptTiming = common.AttemptTiming{Started: time.Now()}
+	// Some adaptors later replace UpstreamModelName with the provider's resolved version.
+	info.AttemptTiming = common.AttemptTiming{Started: time.Now(), UpstreamModel: info.GetUpstreamModelName()}
 	resp, err := relayClient.Do(req)
 	if resp != nil {
 		info.AttemptTiming.Status = resp.StatusCode

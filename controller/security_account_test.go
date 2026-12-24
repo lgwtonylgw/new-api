@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -706,11 +707,11 @@ func TestSecurityAccountEmailConcurrentClaimsHaveOneOwner(t *testing.T) {
 }
 
 func TestSecurityAccountEmailRejectsChangedAuthorization(t *testing.T) {
-	for _, scenario := range []string{"other session", "expired", "email changed", "mfa enabled", "notification failure"} {
+	for i, scenario := range []string{"other session", "expired", "email changed", "mfa enabled", "notification failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
 			mailbox := newSecurityMailbox(t)
-			flow := startSecurityEmailBinding(t, identity, "new@example.com", service.VerificationMethodPassword)
+			flow := startSecurityEmailBinding(t, identity, fmt.Sprintf("binding-%d@example.com", i), service.VerificationMethodPassword)
 			code := mailbox.code(t, flow.Email)
 			stored, _, err := model.GetEmailBinding(identity, flow.FlowToken)
 			require.NoError(t, err)

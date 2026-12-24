@@ -301,6 +301,14 @@ func recordClaudeServerToolUse(info *relaycommon.RelayInfo, serverToolUse *dto.C
 // Finish handles a Claude or Bedrock stream exactly once. Once an event
 // reaches the client, retrying would splice a second message into the first.
 func (s *Stream) Finish(c *gin.Context, info *relaycommon.RelayInfo, streamErr *types.NewAPIError) (*dto.Usage, *types.NewAPIError) {
+	if streamErr == nil && s.started && c.Request.Context().Err() == nil && info.StreamStatus.OutcomeSnapshot().MissingTerminal() {
+		if !s.hasOutput && info.ChannelSetting.NoChargeEmptyFailure {
+			return nil, types.NewErrorWithStatusCode(fmt.Errorf("upstream stream interrupted before output"), types.ErrorCodeEmptyResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		helper.ReportStreamInterruption(c, info, nil)
+		completeClaudeStreamUsage(c, info, s.ClaudeResponseInfo)
+		return s.Usage, nil
+	}
 	if streamErr != nil {
 		if !s.started {
 			return nil, streamErr

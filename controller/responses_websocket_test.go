@@ -414,6 +414,11 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 		c.Set(common.RequestIdKey, "responses-http-billing")
 		Relay(c, types.RelayFormatOpenAIResponses)
 	})
+	engine.POST("/v1/chat/completions", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute(), func(c *gin.Context) {
+		defer func() { fixture.httpDone <- struct{}{} }()
+		c.Set(common.RequestIdKey, "chat-http-billing")
+		Relay(c, types.RelayFormatOpenAI)
+	})
 	gateway := httptest.NewServer(engine)
 	fixture.gatewayURL = gateway.URL
 	t.Cleanup(gateway.Close)
@@ -1514,6 +1519,63 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			}
 			requests, successes := waitPerfCounters(t, 1)
 			assert.Equal(t, int64(1), requests)
+			assert.Zero(t, successes)
+		})
+	}
+}
+
+func TestChatStreamFailureSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		partial    bool
+	}{
+		{"overload", `data: {"error":{"type":"server_error","code":"overloaded_error","message":"overloaded"}}` + "\n\ndata: [DONE]\n\n", false},
+		{"role only", `data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}` + "\n\ndata: [DONE]\n\n", false},
+		{"truncated", `data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}` + "\n\n", true},
+		{"late error", `data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}` + "\n\n" + `data: {"error":{"type":"server_error","message":"overloaded"}}` + "\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			previous := common.RetryTimes
+			common.RetryTimes = 0
+			t.Cleanup(func() { common.RetryTimes = previous })
+			fixture.channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true, NoChargeEmptyFailure: true})
+			require.NoError(t, model.DB.Save(fixture.channel).Error)
+			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tc.body)
+			}
+			req, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/chat/completions", strings.NewReader(`{"model":"ws-billing","messages":[{"role":"user","content":"hi"}],"stream":true}`))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			require.NoError(t, err)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not finish")
+			}
+			fixture.closeAndWait(t)
+			assert.Contains(t, string(body), `"error"`)
+			assert.NotContains(t, string(body), "[DONE]")
+			if tc.partial {
+				assert.Equal(t, http.StatusOK, resp.StatusCode)
+				assert.Equal(t, 1, strings.Count(string(body), "partial"))
+				assertResponsesWSAccounting(t, fixture, []int{1000})
+			} else {
+				assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+				require.EventuallyWithT(t, func(check *assert.CollectT) {
+					var token model.Token
+					require.NoError(check, model.DB.First(&token, fixture.token.Id).Error)
+					assert.Equal(check, 3000, token.RemainQuota)
+				}, 3*time.Second, 10*time.Millisecond)
+				assertResponsesWSAccounting(t, fixture, nil)
+			}
+			_, successes := waitPerfCounters(t, 1)
 			assert.Zero(t, successes)
 		})
 	}

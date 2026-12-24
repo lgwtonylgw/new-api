@@ -426,7 +426,7 @@ waitForStream:
 }
 
 // WaiveEmptyStreamFailure turns a stream the upstream ended without a single
-// event into a failed attempt when the channel does not charge such failures,
+// usable event into a failed attempt when the channel does not charge such failures,
 // so the reserved quota is refunded and the attempt is logged as an error.
 // The error carries what the upstream sent instead, if anything. With the
 // switch off the stream settles on the estimate as before. When the handler

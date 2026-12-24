@@ -476,15 +476,22 @@ func TestChannelAffinityRequiresSuccessfulHTTPStream(t *testing.T) {
 	cache := getChannelAffinityCache()
 	require.NoError(t, cache.SetWithTTL(key, 1, time.Minute))
 	t.Cleanup(func() { _, err := cache.DeleteMany([]string{key}); assert.NoError(t, err) })
-	for _, result := range []string{"empty", "failed after ping", "recovered"} {
+	for _, result := range []string{"empty", "truncated", "failed after ping", "recovered"} {
 		ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{CacheKey: key, TTLSeconds: 60})
 		ctx.Set("channel_id", 2)
 		state := RequestPolicy(ctx)
 		state.BeginAttempt(&model.Channel{Id: 2}, "default")
 		stream := relaycommon.NewStreamStatus()
-		stream.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+		if result == "truncated" {
+			stream.RequireTerminal()
+			stream.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+		} else {
+			stream.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+		}
 		expected := 1
 		switch result {
+		case "truncated":
+			MarkRequestPolicySuccess(ctx, stream)
 		case "empty":
 			stream.MarkNoEvent("", 0)
 			MarkRequestPolicySuccess(ctx, stream)

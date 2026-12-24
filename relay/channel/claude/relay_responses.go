@@ -89,6 +89,10 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
 		return nil, apiErr
 	}
+	if upstreamErr == nil && writeErr == nil && stream.started && c.Request.Context().Err() == nil && info.StreamStatus.OutcomeSnapshot().MissingTerminal() {
+		upstreamErr = types.NewOpenAIError(fmt.Errorf("upstream stream interrupted"), types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+		info.StreamStatus.MarkFailed(string(upstreamErr.GetErrorCode()), "server_error", upstreamErr.StatusCode)
+	}
 	if stream.hasOutput || upstreamErr == nil && writeErr == nil {
 		completeClaudeStreamUsage(c, info, stream.ClaudeResponseInfo)
 	}

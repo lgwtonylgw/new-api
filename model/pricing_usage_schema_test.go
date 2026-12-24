@@ -414,7 +414,7 @@ func TestModelPricingSnapshotListsUsedBuiltinPrices(t *testing.T) {
 	}
 	clearPricing()
 	t.Cleanup(clearPricing)
-	require.NoError(t, DB.Create(&Option{Key: "billing_setting.billing_mode", Value: `{"deepseek-v4-pro":"tiered_expr"}`}).Error)
+	require.NoError(t, DB.Create(&Option{Key: "billing_setting.billing_mode", Value: `{"gpt-image-2.5-sunburst":"tiered_expr"}`}).Error)
 	insertPricingEndpointAbility(t, 950, "gpt-image-2")
 	require.NoError(t, DB.Create(&Ability{Group: "default", Model: "gpt-image-2.5-flare", ChannelId: 950, Enabled: false}).Error)
 
@@ -427,14 +427,14 @@ func TestModelPricingSnapshotListsUsedBuiltinPrices(t *testing.T) {
 	var modes, expressions, namedExpressions map[string]string
 	require.NoError(t, common.UnmarshalJsonStr(full.Options["billing_setting.billing_mode"], &modes))
 	require.NoError(t, common.UnmarshalJsonStr(full.Options["billing_setting.billing_expr"], &expressions))
-	named, err := GetModelPricingSnapshot([]string{"deepseek-v4-pro"})
+	named, err := GetModelPricingSnapshot([]string{"gpt-image-2.5-sunburst"})
 	require.NoError(t, err)
 	require.NoError(t, common.UnmarshalJsonStr(named.Options["billing_setting.billing_expr"], &namedExpressions))
 	for _, tc := range []struct {
 		name   string
 		listed bool
 	}{
-		{"deepseek-v4-pro", true},
+		{"gpt-image-2.5-sunburst", true},
 		{"gpt-image-2", true},
 		{"gpt-image-2.5-flare", false},
 		{"gpt-6-astra", false},
