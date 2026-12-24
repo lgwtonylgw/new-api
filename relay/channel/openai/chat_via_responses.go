@@ -71,6 +71,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 
 	scanner := helper.NewStreamScanner(resp.Body)
 	scanner.Split(bufio.ScanLines)
+	sawEvent := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		if len(line) < 6 || line[:5] != "data:" {
@@ -85,6 +86,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 			continue
 		}
 
+		sawEvent = true
 		var streamResp dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResp); err != nil {
 			logger.LogError(c, common.LogText("failed to unmarshal buffered responses stream event: %s", err.Error()))
@@ -127,6 +129,12 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+	}
+	if !sawEvent && c.Request.Context().Err() == nil {
+		info.StreamStatus.MarkNoEvent("", c.Writer.Size())
+		if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+			return nil, apiErr
+		}
 	}
 	if finalResponse == nil {
 		finalResponse = &dto.OpenAIResponsesResponse{
@@ -321,6 +329,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
+	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		return nil, apiErr
+	}
 	if streamErr != nil {
 		if !upstreamFailed || state.UsageText() == "" {
 			return nil, streamErr

@@ -259,3 +259,58 @@ func TestTokenCacheInitPreservesLiveQuotaAndFenceBlocksStaleSnapshot(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, 100, cached.RemainQuota)
 }
+
+func TestLocalSubscriptionReminderPeriodsExpire(t *testing.T) {
+	store := localReminderStore{marks: make(map[string]time.Time)}
+	sub := &UserSubscription{Id: 1, LastResetTime: 1000}
+	before := subscriptionQuotaReminderKey(sub)
+	start := time.Unix(1000, 0)
+	assert.True(t, store.claim(before, start))
+	assert.False(t, store.claim(before, start.Add(time.Minute)))
+	sub.LastResetTime += 86400
+	next := subscriptionQuotaReminderKey(sub)
+	assert.True(t, store.claim(next, start.Add(24*time.Hour)))
+	assert.False(t, store.claim(next, start.Add(quotaReminderMarkTTL)))
+	assert.NotContains(t, store.marks, before)
+	assert.True(t, store.claim(next, start.Add(quotaReminderMarkTTL+24*time.Hour)))
+}
+
+func TestAffiliateTransferRearmsCachedWalletReminder(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	useUserCacheMiniRedis(t)
+	prev := common.QuotaRemindThreshold
+	common.QuotaRemindThreshold = 100
+	t.Cleanup(func() { common.QuotaRemindThreshold = prev })
+	user := createReserveTestUser(t, 10)
+	credit := int(common.QuotaPerUnit) + 100
+	require.NoError(t, DB.Model(&user).Update("aff_quota", credit).Error)
+	require.NoError(t, populateUserCache(user))
+	due, err := ClaimWalletQuotaReminder(user.Id, true)
+	require.NoError(t, err)
+	require.True(t, due)
+	require.NoError(t, user.TransferAffQuotaToQuota(credit))
+	balance, err := GetSettledUserQuota(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, credit+10, balance)
+	assert.Equal(t, balance, getUserQuotaFromDB(t, user.Id))
+	require.NoError(t, DecreaseUserQuota(user.Id, credit, true))
+	due, err = ClaimWalletQuotaReminder(user.Id, true)
+	require.NoError(t, err)
+	assert.True(t, due)
+}
+
+func TestSettledQuotaAcrossBatchFlush(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	common.BatchUpdateEnabled = true
+	user := createReserveTestUser(t, 100)
+	require.NoError(t, DecreaseUserQuota(user.Id, 30, false))
+	balance, err := GetSettledUserQuota(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 70, balance)
+	batchUpdate()
+	balance, err = GetSettledUserQuota(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 70, balance)
+}

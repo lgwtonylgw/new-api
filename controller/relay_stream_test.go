@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -27,6 +28,49 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelHealthHTTPAttemptAndReport(t *testing.T) {
+	service.InitHttpClient()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer upstream.Close()
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(ctx.Request.Context(), http.MethodPost, upstream.URL, strings.NewReader("{}"))
+	require.NoError(t, err)
+	info := &relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatClaude,
+		OriginModelName: "health-report-test",
+		UsingGroup:      "test",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 71054, ApiKey: "private-test-value"},
+	}
+	resp, err := channel.DoRequest(ctx, req, info)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	perfmetrics.RecordChannelAttempt(ctx.Request.Context(), info, "test-channel", types.InitOpenAIError("server_error", resp.StatusCode))
+
+	recorder := httptest.NewRecorder()
+	query, _ := gin.CreateTestContext(recorder)
+	query.Request = httptest.NewRequest(http.MethodGet, "/api/channel/health?minutes=60", nil)
+	GetChannelHealth(query)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+	assert.NotContains(t, recorder.Body.String(), "private-test-value")
+	var report struct {
+		Data perfmetrics.ChannelHealthSnapshot `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &report))
+	for _, row := range report.Data.Rows {
+		if row.ChannelID == 71054 && row.Model == "health-report-test" {
+			assert.Positive(t, row.Failures)
+			assert.Equal(t, row.Attempts, row.Failures)
+			assert.Equal(t, http.StatusBadGateway, row.LastStatus)
+			return
+		}
+	}
+	t.Fatal("missing attempted channel in health report")
+}
 
 func TestRelayKeepAliveDuringImagePreparation(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()

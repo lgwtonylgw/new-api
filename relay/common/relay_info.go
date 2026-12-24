@@ -81,7 +81,18 @@ type TokenCountMeta struct {
 	estimatePromptTokens int
 }
 
+// AttemptTiming belongs to the current upstream HTTP call only. FirstData
+// tracks the first non-empty SSE data frame, not necessarily a visible token.
+type AttemptTiming struct {
+	Started   time.Time
+	FirstData time.Time
+	Status    int
+}
+
 type RelayInfo struct {
+	AttemptTiming AttemptTiming `json:"-"`
+	// Independent of RetryIndex, which can restart at zero across auto groups.
+	HadUpstreamFailure bool `json:"-"`
 	// BeforeUpstreamRequest lets a channel probe validate the final HTTP request.
 	BeforeUpstreamRequest func(*http.Request) error `json:"-"`
 
@@ -990,6 +1001,9 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {
+	if !info.AttemptTiming.Started.IsZero() && info.AttemptTiming.FirstData.IsZero() {
+		info.AttemptTiming.FirstData = time.Now()
+	}
 	if info.isFirstResponse {
 		info.FirstResponseTime = time.Now()
 		info.isFirstResponse = false

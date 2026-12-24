@@ -24,6 +24,10 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 - JavaScript task plugins live in `plugins/tasks/`, run through `pkg/jsplugin/`, and integrate with host task polling and settlement.
 - `web/` is the React frontend (see `web/AGENTS.md`); `electron/` is the desktop wrapper.
 
+## Channel health and model pool routing
+
+For channel health monitoring, model pools, or stability-based routing, read the [Agent handoff (中文)](docs/channel/model-pool-routing.md) for the business model, code entry points, rollout plan, and current progress. Update the handoff when implementing a milestone.
+
 ## Internationalization (i18n)
 
 ### Backend (`i18n/`)

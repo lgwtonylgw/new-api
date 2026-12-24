@@ -85,6 +85,10 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		}
 	})
 	info.StreamStatus.RequireTerminal()
+
+	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		return nil, apiErr
+	}
 	if stream.hasOutput || upstreamErr == nil && writeErr == nil {
 		completeClaudeStreamUsage(c, info, stream.ClaudeResponseInfo)
 	}

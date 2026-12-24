@@ -1,0 +1,2006 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Token AI Gate · 渠道健康监测</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f8fb;
+        color: #182537;
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'Microsoft YaHei',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        --line: #e4e9ef;
+        --muted: #657487;
+        --blue: #116bdc;
+        --green: #068264;
+        --rail: 210px;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        border: 0;
+        background: transparent;
+        padding: 0;
+      }
+      button,
+      select,
+      input {
+        outline-offset: 3px;
+        accent-color: var(--blue);
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 2px solid #298cf9;
+      }
+      button:hover {
+        color: var(--blue);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      svg {
+        vertical-align: middle;
+        flex-shrink: 0;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 25px;
+        letter-spacing: -0.5px;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      small,
+      .small {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .green {
+        color: var(--green);
+      }
+      .flex,
+      .between,
+      .btn,
+      nav button,
+      .brand,
+      .group,
+      .badge,
+      .name,
+      .range,
+      .avatar {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .wrap {
+        flex-wrap: wrap;
+      }
+      .stack {
+        display: grid;
+        gap: 16px;
+      }
+      .min {
+        min-width: 0;
+      }
+      .right {
+        text-align: right;
+      }
+      .nowrap {
+        white-space: nowrap;
+      }
+      .mono {
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      aside {
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: var(--rail);
+        background: white;
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        padding: 0 13px;
+        z-index: 3;
+      }
+      .brand {
+        height: 69px;
+        padding: 0 8px;
+        font-weight: 650;
+        font-size: 17px;
+        letter-spacing: -0.5px;
+        white-space: nowrap;
+      }
+      .cap {
+        font-size: 12px;
+        color: #8490a0;
+        padding: 26px 14px 9px;
+      }
+      nav {
+        display: grid;
+        gap: 5px;
+      }
+      nav button {
+        height: 41px;
+        padding: 0 13px;
+        width: 100%;
+        border-radius: 9px;
+        color: #47576b;
+        gap: 12px;
+      }
+      nav button.active {
+        background: #eaf3ff;
+        color: #0967d5;
+        font-weight: 600;
+      }
+      .railfoot {
+        margin-top: auto;
+        padding: 17px 10px;
+        border-top: 1px solid var(--line);
+      }
+      .avatar {
+        background: #e5efff;
+        color: #155ab0;
+        justify-content: center;
+        border-radius: 50%;
+        width: 34px;
+        height: 34px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .workspace {
+        margin-left: var(--rail);
+      }
+      header {
+        height: 64px;
+        background: white;
+        padding: 0 32px;
+        border-bottom: 1px solid var(--line);
+      }
+      main {
+        max-width: 1580px;
+        margin: auto;
+        padding: 26px 32px 48px;
+      }
+      .btn,
+      select,
+      input[type='search'] {
+        min-height: 35px;
+        border: 1px solid #dce3eb;
+        background: white;
+        border-radius: 8px;
+        padding: 7px 12px;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .btn {
+        justify-content: center;
+        font-weight: 500;
+      }
+      .btn:hover,
+      select:hover {
+        border-color: #9fc7fb;
+      }
+      .btn.primary {
+        background: #126fe3;
+        color: white;
+        border-color: transparent;
+      }
+      .btn.primary:hover {
+        background: #095fc8;
+      }
+      .btn.warn {
+        color: #b04026;
+        border-color: #f1cbbd;
+        background: #fff9f5;
+      }
+      .icon {
+        width: 32px;
+        height: 32px;
+        display: inline-grid;
+        place-items: center;
+        border-radius: 7px;
+      }
+      .icon:hover {
+        background: #f0f5fc;
+      }
+      .range {
+        background: #eaf0f6;
+        border-radius: 9px;
+        padding: 3px;
+        gap: 1px;
+      }
+      .range button {
+        padding: 6px 11px;
+        border-radius: 7px;
+        font-size: 13px;
+        white-space: nowrap;
+        color: #637287;
+      }
+      .range button.chosen {
+        background: white;
+        color: #135dbd;
+        box-shadow: 0 1px 3px #2638501a;
+        font-weight: 600;
+      }
+      .heading {
+        margin-bottom: 20px;
+      }
+      .heading p {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+      .panel,
+      .stat {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: 0 2px 3px #233e6103;
+        min-width: 0;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        margin: 0 0 20px;
+      }
+      .stat {
+        padding: 17px 18px;
+        position: relative;
+        overflow: hidden;
+      }
+      .stat .label {
+        font-size: 13px;
+        color: #58687d;
+      }
+      .stat strong {
+        display: block;
+        font-size: 28px;
+        line-height: 1.25;
+        letter-spacing: -0.8px;
+        margin: 9px 0 5px;
+        font-weight: 650;
+      }
+      .stat strong em {
+        font-size: 15px;
+        font-weight: 500;
+        letter-spacing: 0;
+        color: var(--muted);
+        font-style: normal;
+      }
+      .spark {
+        position: absolute;
+        right: 16px;
+        top: 49px;
+        width: 32%;
+        height: 32px;
+      }
+      .pad {
+        padding: 20px;
+      }
+      .rule {
+        border-top: 1px solid var(--line);
+      }
+      .phead {
+        padding: 18px 20px 14px;
+      }
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        padding: 0 20px;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--line);
+      }
+      .tabs button {
+        white-space: nowrap;
+        padding: 12px 0;
+        color: #647184;
+        font-weight: 500;
+        border-bottom: 2px solid transparent;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .tabs button.chosen {
+        color: var(--blue);
+        border-color: var(--blue);
+        font-weight: 600;
+      }
+      .count {
+        font-size: 11px;
+        background: #eff2f6;
+        color: #59687d;
+        padding: 1px 6px;
+        border-radius: 5px;
+      }
+      .chosen .count {
+        background: #e6f2ff;
+        color: #116bdc;
+      }
+      .tools {
+        padding: 16px 20px;
+      }
+      .search {
+        position: relative;
+        flex: 1;
+        min-width: 175px;
+        max-width: 300px;
+      }
+      .search svg {
+        position: absolute;
+        left: 11px;
+        top: 10px;
+        color: #8d9aad;
+      }
+      .search input {
+        padding-left: 34px;
+        width: 100%;
+      }
+      select {
+        max-width: 100%;
+      }
+      .group {
+        gap: 1px;
+        padding: 2px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .group .icon {
+        height: 30px;
+      }
+      .group .chosen {
+        background: #e9f3ff;
+        color: #146cde;
+      }
+      .scroller {
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      th {
+        font-size: 12px;
+        font-weight: 500;
+        background: #f7f9fc;
+        color: #64738a;
+      }
+      th,
+      td {
+        padding: 12px 13px;
+        border-block: 1px solid #edf0f4;
+      }
+      td:first-child,
+      th:first-child {
+        padding-left: 20px;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 20px;
+      }
+      tbody tr:hover {
+        background: #f9fbff;
+      }
+      tr[data-detail] {
+        cursor: pointer;
+      }
+      .name {
+        text-align: left;
+        gap: 10px;
+        font-weight: 600;
+        min-width: 0;
+      }
+      .name small {
+        display: block;
+        font-weight: 400;
+        margin-top: 2px;
+      }
+      .family {
+        height: 34px;
+        width: 34px;
+        flex-shrink: 0;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+      }
+      .family.g {
+        background: #e5f6f1;
+        color: #088565;
+      }
+      .family.c {
+        background: #fff0e8;
+        color: #c15e2f;
+      }
+      .family.m {
+        background: #f0efff;
+        color: #6453ca;
+      }
+      .badge {
+        display: inline-flex;
+        gap: 6px;
+        white-space: nowrap;
+        background: var(--b);
+        color: var(--f);
+        font-size: 12px;
+        padding: 3px 9px;
+        border-radius: 6px;
+        font-weight: 500;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        background: var(--dot);
+        border-radius: 50%;
+      }
+      .ok {
+        --b: #e4f7f0;
+        --f: #087457;
+        --dot: #19b58c;
+      }
+      .slow {
+        --b: #fff4dc;
+        --f: #935b00;
+        --dot: #eaa11d;
+      }
+      .bad {
+        --b: #feebed;
+        --f: #bc3443;
+        --dot: #ef5a66;
+      }
+      .warm {
+        --b: #e8f2ff;
+        --f: #1362c9;
+        --dot: #438ff2;
+      }
+      .idle {
+        --b: #edf0f5;
+        --f: #657282;
+        --dot: #c1ccd8;
+      }
+      .strip {
+        display: flex;
+        gap: 2px;
+        min-width: 114px;
+        position: relative;
+      }
+      .strip i {
+        height: 21px;
+        background: var(--dot);
+        flex: 1;
+        border-radius: 2px;
+        min-width: 2px;
+      }
+      .strip i:hover,
+      .strip i:focus {
+        outline: 2px solid #142d55;
+        outline-offset: 1px;
+      }
+      .strip i.ok {
+        background: #44c8a5;
+      }
+      .strip i.idle {
+        background: #dce4ec;
+      }
+      .strip i.slow {
+        background: #f4b954;
+      }
+      .strip i.bad {
+        background: #f16b76;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        flex-wrap: wrap;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .legend span {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      .footer {
+        padding: 14px 20px;
+      }
+      .meter {
+        height: 5px;
+        background: #e9eef5;
+        border-radius: 9px;
+        overflow: hidden;
+        margin-top: 5px;
+        min-width: 52px;
+      }
+      .meter div {
+        border-radius: 9px;
+        background: #548ff3;
+        height: 100%;
+      }
+      .cards {
+        display: grid;
+        gap: 14px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+        padding: 0 20px 10px;
+      }
+      .card {
+        padding: 17px;
+        cursor: pointer;
+        box-shadow: none;
+      }
+      .card:hover {
+        border-color: #95bdeb;
+      }
+      .trio {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 18px 0;
+      }
+      .trio b {
+        display: block;
+        font-size: 17px;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 15px;
+      }
+      .note {
+        background: #eef6ff;
+        color: #245080;
+        border: 1px solid #d0e6fe;
+        border-radius: 10px;
+        padding: 12px 15px;
+        font-size: 13px;
+      }
+      .note.alert {
+        background: #fff6e9;
+        border-color: #f8dfb5;
+        color: #82540b;
+      }
+      .empty {
+        padding: 42px 10px;
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+      }
+      .mutedBtn {
+        color: #5e6a7b;
+        font-size: 13px;
+      }
+      .sub {
+        display: block;
+        margin-top: 3px;
+      }
+      .poolMenu {
+        display: flex;
+        gap: 8px;
+        overflow: auto;
+        padding-bottom: 3px;
+      }
+      .poolMenu button.chosen {
+        background: #eaf3ff;
+        color: var(--blue);
+        border-color: #a7cffc;
+      }
+      .hero {
+        padding: 22px;
+        display: grid;
+        grid-template-columns: 1.7fr 1fr 1fr;
+        align-items: center;
+        gap: 16px;
+      }
+      .hero > div + div {
+        border-left: 1px solid var(--line);
+        padding-left: 22px;
+      }
+      .headline {
+        font-size: 21px;
+        letter-spacing: -0.4px;
+        margin: 4px 0;
+        font-weight: 650;
+      }
+      .timeline {
+        display: grid;
+        gap: 0;
+        margin-top: 14px;
+      }
+      .timeline > div {
+        padding: 0 0 19px 22px;
+        position: relative;
+        border-left: 1px solid #dfebf6;
+        margin-left: 5px;
+      }
+      .timeline > div:last-child {
+        border: none;
+        padding-bottom: 0;
+      }
+      .timeline > div:before {
+        content: '';
+        background: var(--dot, #6599ef);
+        position: absolute;
+        left: -5px;
+        top: 5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        box-shadow: 0 0 0 3px white;
+      }
+      .timeline p {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+      .shade {
+        position: fixed;
+        inset: 0;
+        background: #152a4450;
+        z-index: 8;
+        display: flex;
+        justify-content: flex-end;
+      }
+      .drawer {
+        width: min(660px, 100%);
+        height: 100%;
+        background: white;
+        box-shadow: -12px 0 45px #23355117;
+        overflow: auto;
+        padding: 0 24px 30px;
+      }
+      .drawer .top {
+        padding: 20px 0;
+        position: sticky;
+        top: 0;
+        background: #fff;
+        z-index: 2;
+      }
+      .drawer h3 {
+        margin: 23px 0 12px;
+      }
+      .drawer .strip i {
+        height: 32px;
+      }
+      .drawer .trio {
+        padding: 15px;
+        background: #f6f9fc;
+        border-radius: 10px;
+      }
+      .drawer table td,
+      .drawer table th {
+        padding: 11px 8px;
+      }
+      .drawer .btn {
+        min-height: 30px;
+      }
+      .tip {
+        position: fixed;
+        max-width: 280px;
+        z-index: 15;
+        border-radius: 7px;
+        background: #152840;
+        color: white;
+        font-size: 12px;
+        pointer-events: none;
+        padding: 9px 12px;
+        box-shadow: 0 6px 18px #0a1f4030;
+      }
+      .slider {
+        width: 100%;
+        margin: 14px 0 2px;
+      }
+      .big {
+        font-size: 27px;
+        font-weight: 650;
+      }
+      .scenario label {
+        display: grid;
+        gap: 7px;
+        font-size: 13px;
+        color: #485c73;
+      }
+      .scenario select {
+        width: 100%;
+        font-size: 14px;
+        color: #17263b;
+      }
+      .scenario .pair {
+        align-items: start;
+      }
+      .banner {
+        padding: 11px 14px;
+        border-radius: 9px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #e7f8f2;
+        color: #087457;
+      }
+      .banner.bad {
+        background: var(--b);
+        color: var(--f);
+      }
+      .mobile {
+        display: none;
+      }
+      .minor {
+        padding: 8px 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      @media (min-width: 1500px) {
+        body {
+          --rail: 225px;
+        }
+        main {
+          padding: 32px 42px;
+        }
+        td,
+        th {
+          padding: 15px 16px;
+        }
+      }
+      @media (max-width: 1250px) {
+        body {
+          --rail: 174px;
+        }
+        aside {
+          padding: 0 8px;
+        }
+        .brand {
+          font-size: 15px;
+          gap: 6px;
+        }
+        .stat {
+          padding: 15px 13px;
+        }
+        .spark {
+          width: 27%;
+          right: 11px;
+        }
+        main {
+          padding: 22px 20px;
+        }
+        header {
+          padding: 0 20px;
+        }
+        .tabs {
+          gap: 16px;
+        }
+        .stats {
+          gap: 10px;
+        }
+        .optional {
+          display: none;
+        }
+      }
+      @media (max-width: 1050px) {
+        body {
+          --rail: 0px;
+        }
+        aside {
+          display: none;
+        }
+        .mobile {
+          display: flex;
+          gap: 4px;
+          overflow: auto;
+          margin-bottom: 20px;
+          border-bottom: 1px solid var(--line);
+        }
+        .mobile button {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          padding: 10px 14px;
+          white-space: nowrap;
+          border-bottom: 2px solid transparent;
+        }
+        .mobile button.active {
+          color: var(--blue);
+          border-color: var(--blue);
+        }
+        header {
+          height: 54px;
+        }
+        .desk {
+          display: none;
+        }
+        .chartcol {
+          min-width: 145px;
+        }
+        .search {
+          max-width: 240px;
+        }
+        .hero {
+          grid-template-columns: 1.6fr 1fr 1fr;
+        }
+      }
+      @media (max-width: 810px) {
+        .stats,
+        .hero {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .hero > div:first-child {
+          grid-column: 1/-1;
+        }
+        .hero > div + div {
+          padding-left: 0;
+          border: none;
+        }
+        .pair {
+          grid-template-columns: 1fr;
+        }
+        .tools,
+        .phead,
+        .footer,
+        .pad {
+          padding: 14px;
+        }
+        .tabs {
+          padding: 0 14px;
+        }
+        .cards {
+          padding: 0 14px;
+        }
+        .stat strong {
+          font-size: 24px;
+        }
+        .spark {
+          width: 31%;
+          top: 40px;
+        }
+        .heading {
+          margin-bottom: 16px;
+        }
+        .heading h1 {
+          font-size: 22px;
+        }
+        .drawer {
+          padding: 0 16px 24px;
+        }
+        .drawer .top {
+          padding: 15px 0;
+        }
+        .railfoot {
+          display: none;
+        }
+        .scenario .pair {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      @media (max-width: 540px) {
+        main {
+          padding: 8px 12px 28px;
+        }
+        header {
+          padding: 0 13px;
+        }
+        .mobile button {
+          flex: 1;
+          font-size: 13px;
+          padding: 9px 5px;
+        }
+        .mobile button svg,
+        .spark,
+        .smhide {
+          display: none;
+        }
+        .heading p {
+          font-size: 12px;
+        }
+        .stat {
+          padding: 12px;
+        }
+        .stat strong {
+          font-size: 23px;
+        }
+        .stat small {
+          font-size: 11px;
+        }
+        .stats {
+          margin-bottom: 13px;
+        }
+        .range button {
+          padding: 5px 8px;
+        }
+        .tools .search {
+          max-width: 100%;
+          width: 100%;
+          flex-basis: 100%;
+        }
+        .tools select {
+          max-width: 46%;
+          padding: 7px 6px;
+        }
+        .legend {
+          gap: 9px;
+        }
+        .headline {
+          font-size: 18px;
+        }
+        .trio {
+          gap: 5px;
+        }
+        .trio b {
+          font-size: 15px;
+        }
+        .drawer .trio {
+          padding: 12px;
+        }
+        .scenario .pair {
+          grid-template-columns: 1fr;
+        }
+        .btn {
+          padding: 6px 9px;
+        }
+        .card {
+          padding: 13px;
+        }
+        .tabs {
+          gap: 13px;
+        }
+        .heading .between {
+          align-items: flex-start;
+        }
+        .hero {
+          padding: 16px;
+        }
+        .brand {
+          height: auto;
+          padding: 0;
+        }
+        .strip i {
+          height: 18px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="brand" id="brand"></div>
+      <div class="cap">管理员</div>
+      <nav id="nav"></nav>
+      <div class="railfoot flex">
+        <span class="avatar">L</span>
+        <div>管理员<small class="sub">本地交互预览</small></div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="between">
+        <div class="flex" id="crumb"></div>
+        <div class="flex">
+          <span class="badge warm"><i class="dot"></i>模拟数据</span
+          ><button class="btn" data-reset>重置演示</button>
+        </div>
+      </header>
+      <main>
+        <div class="mobile" id="mobile"></div>
+        <div id="app"></div>
+      </main>
+    </div>
+    <div id="overlay"></div>
+    <div class="tip" id="tip" hidden></div>
+    <script>
+      'use strict'
+      const $ = (id) => document.getElementById(id)
+      const logo =
+        '<svg width="29" height="29" viewBox="0 0 256 256" fill="none"><circle cx="128" cy="128" r="124" fill="#102951"/><path d="M64 188V88C64 74.745 74.745 64 88 64H168C181.255 64 192 74.745 192 88V188H168V92C168 89.791 166.209 88 164 88H92C89.791 88 88 89.791 88 92V188H64Z" fill="#F4FAFF"/><path d="M104 108H152V132H140V188H116V132H104V108Z" fill="#43E8D8"/></svg>'
+      const paths = {
+        health: 'M2 12h5l3-9 4 18 3-9h5',
+        channel: 'M3 6h12M19 6h2M3 12h2m4 0h12M3 18h9m4 0h5 M15 4v4M9 10v4m3 2v4',
+        pool: 'm3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5',
+        route:
+          'M4 6h3c4 0 6 12 10 12h4m-4-4 4 4-4 4M4 18h3c1.5 0 2.5-2 3.4-3.5M14 9c1-2 2-3 3-3h4m-4-4 4 4-4 4',
+        search: 'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0',
+        grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        list: 'M4 5h16M4 12h16M4 19h16',
+        right: 'm9 6 6 6-6 6',
+        close: 'M6 6l12 12M6 18 18 6',
+        g: 'm12 2 8.7 5v10L12 22l-8.7-5V7zM12 7l4.4 2.5v5L12 17l-4.4-2.5v-5zM3.3 7 12 7m8.7 0-4.3 7.5M12 22l-4.4-7.5',
+        c: 'M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 16l18-8',
+        m: 'M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z',
+        check: 'm4 12 5 5L20 6',
+        info: 'M12 11v6M12 7v.2M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+        arrow: 'M3 12h18m-6-6 6 6-6 6',
+        sort: 'M8 20V4L4 8m12-4v16l4-4',
+      }
+      function icon(k, size = 17) {
+        return (
+          '<svg aria-hidden="true" width="' +
+          size +
+          '" height="' +
+          size +
+          '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="' +
+          paths[k] +
+          '"/></svg>'
+        )
+      }
+      const labels = { ok: '健康', slow: '降级', bad: '熔断', warm: '恢复观察', idle: '样本不足' }
+      const pages = { health: '健康监测', channel: '渠道管理', pool: '模型池', route: '调度演练' }
+      const families = {
+        g: ['GPT-5.4', 'GPT-5.3-Codex'],
+        c: ['Claude Opus', 'Claude Sonnet'],
+        m: ['Gemini Pro', 'Gemini Flash'],
+      }
+      const models = Object.values(families).flat()
+      const sources = ['SuperGPT', 'Llmhub', 'Nova', 'Cloudline']
+      // 固定演示样本。每条线路的两个模型可以有独立健康状态。
+      const data = [
+        [33, 0, 'GPT-Ultra', 'g', 0.8, 99.99, 30, 2.18, 58, 16, 50, 12540, 'ok', 'ok', 1],
+        [18, 1, 'GPT-Pro', 'g', 0.5, 99.8, 10, 1.05, 105, 27, 60, 10120, 'ok', 'ok', 2],
+        [16, 0, 'GPT-Plus', 'g', 0.42, 98.92, 18, 2.43, 65, 8, 40, 6200, 'slow', 'ok', 1],
+        [12, 2, 'GPT-Max', 'g', 0.65, 99.75, 14, 1.37, 92, 14, 50, 8560, 'ok', 'slow', 3],
+        [24, 1, 'Gemini-反重力', 'm', 0.34, 94.15, 29, 5.83, 38, 0, 30, 3850, 'bad', 'ok', 2],
+        [28, 3, 'Gemini-Pro', 'm', 0.52, 99.91, 13, 1.26, 99, 12, 60, 7290, 'ok', 'ok', 4],
+        [27, 2, 'Gemini-Flash', 'm', 0.28, 99.65, 12, 1.19, 108, 6, 40, 3380, 'warm', 'warm', 3],
+        [29, 3, 'Claude-高速', 'c', 0.78, 99.94, 16, 1.41, 83, 24, 60, 8640, 'ok', 'ok', 4],
+        [21, 1, 'Claude-Pro', 'c', 0.61, 99.73, 19, 1.96, 78, 21, 45, 5230, 'ok', 'ok', 2],
+        [31, 2, 'Claude-Max', 'c', 0.44, 98.73, 27, 3.96, 43, 4, 30, 3160, 'slow', 'slow', 3],
+        [38, 0, 'Claude-专线', 'c', 0.92, 99.87, 20, 1.62, 72, 13, 50, 5840, 'ok', 'ok', 1],
+        [41, 3, 'GPT-新线', 'g', 0.36, 100, 9, 0.93, 110, 0, 40, 5, 'idle', 'idle', 4],
+      ].map(([id, v, group, f, cost, rate, time, ttft, tps, used, cap, n, first, second, domain]) => ({
+        id,
+        v,
+        group,
+        f,
+        cost,
+        rate,
+        time,
+        ttft,
+        tps,
+        used,
+        cap,
+        n,
+        first,
+        second,
+        domain,
+        vendor: sources[v],
+        name: sources[v] + '-' + group,
+      }))
+      const initial = () => ({
+        page: 'health',
+        range: 2,
+        filter: 'all',
+        vendor: '',
+        model: '',
+        search: '',
+        view: innerWidth < 810 ? 'grid' : 'list',
+        sort: '',
+        asc: true,
+        pool: models[0],
+        scenario: 'normal',
+        who: 'new',
+        floor: 99.5,
+        retry: 1,
+        detailModel: 0,
+      })
+      let s = initial(),
+        opener = null
+      const num = (n) => n.toLocaleString('zh-CN'),
+        byId = (id) => data.find((d) => d.id === Number(id))
+      const iconBtn = (kind, label, attr) =>
+        '<button class="icon" ' +
+        attr +
+        ' title="' +
+        label +
+        '" aria-label="' +
+        label +
+        '">' +
+        icon(kind) +
+        '</button>'
+      const badge = (k, txt = labels[k]) =>
+        '<span class="badge ' + k + '"><i class="dot"></i>' + txt + '</span>'
+      const link = (text, attr) =>
+        '<button class="blue flex" ' + attr + '>' + text + icon('right', 14) + '</button>'
+      const pill = (k, v, txt) =>
+        '<button class="' +
+        (s[k] === v ? 'chosen' : '') +
+        '" aria-pressed="' +
+        (s[k] === v) +
+        '" data-' +
+        k +
+        '="' +
+        v +
+        '">' +
+        txt +
+        '</button>'
+      function select(k, lab, values, blank = false) {
+        return (
+          '<select aria-label="' +
+          lab +
+          '" data-field="' +
+          k +
+          '">' +
+          (blank ? '<option value="">' + lab + '</option>' : '') +
+          values
+            .map((x) => {
+              let [v, l] = Array.isArray(x) ? x : [x, x]
+              return '<option value="' + v + '" ' + (s[k] == v ? 'selected' : '') + '>' + l + '</option>'
+            })
+            .join('') +
+          '</select>'
+        )
+      }
+      function rowFor(d, m) {
+        const j = families[d.f].indexOf(m),
+          status = j === 1 ? d.second : d.first
+        const factor = [0.012, 0.052, 1][s.range]
+        const total = Math.max(1, Math.round(d.n * factor * (j === 1 ? 0.39 : 0.61)))
+        let rate = d.rate,
+          ttft = d.ttft,
+          tps = d.tps,
+          time = d.time
+        if (j === 1) {
+          rate = status === 'ok' ? 99.82 : Math.min(d.rate, 99.05)
+          time = d.id === 24 ? 11 : Math.round(time * 1.12)
+          ttft = d.id === 24 ? 1.16 : ttft + 0.24
+          tps = d.id === 24 ? 104 : tps - 6
+        }
+        if (status === 'slow') rate = Math.min(98.92, rate)
+        if (s.range !== 2 && status !== 'idle') {
+          rate = Math.min(100, rate + (status === 'bad' ? -3 : 0.035) * (2 - s.range))
+          ttft *= s.range === 0 ? 1.11 : 0.97
+        }
+        const failures = Math.round((total * (100 - rate)) / 100)
+        return {
+          ...d,
+          model: m,
+          status,
+          rate: ((total - failures) * 100) / total,
+          total,
+          failures,
+          time,
+          ttft,
+          tps,
+        }
+      }
+      function summary(d) {
+        if (s.model) return rowFor(d, s.model)
+        const [a, b] = families[d.f].map((m) => rowFor(d, m)),
+          total = a.total + b.total,
+          failures = a.failures + b.failures
+        const status = [a, b].sort(
+          (x, y) =>
+            ['bad', 'slow', 'warm', 'idle', 'ok'].indexOf(x.status) -
+            ['bad', 'slow', 'warm', 'idle', 'ok'].indexOf(y.status),
+        )[0].status
+        return {
+          ...d,
+          status,
+          total,
+          failures,
+          rate: ((total - failures) * 100) / total,
+          ttft: Math.max(a.ttft, b.ttft),
+          tps: Math.round((a.tps * a.total + b.tps * b.total) / total),
+        }
+      }
+      const tones = {
+        ok: '正常接收新会话',
+        slow: '近期超时增多，暂停接新',
+        bad: '连续出现 502，已隔离该模型',
+        warm: '复验通过，小流量观察',
+        idle: '等待积累真实请求',
+      }
+      function titleName(d) {
+        return (
+          '<button class="name" data-detail="' +
+          d.id +
+          '"><span class="family ' +
+          d.f +
+          '">' +
+          icon(d.f, 21) +
+          '</span><span>' +
+          d.name +
+          '<small>#' +
+          d.id +
+          '　' +
+          d.vendor +
+          ' · ×' +
+          d.cost.toFixed(2) +
+          '</small></span></button>'
+        )
+      }
+      function meter(d) {
+        return (
+          '<span>' +
+          d.used +
+          '<span class="muted"> / ' +
+          d.cap +
+          '</span></span><div class="meter"><div style="width:' +
+          (100 * d.used) / d.cap +
+          '%"></div></div>'
+        )
+      }
+      function spark(i) {
+        const color = ['#0aaa84', '#2884ee', '#7966e7', '#168cbe'][i]
+        const line = [
+          '0,23 9,19 17,21 25,14 34,17 42,9 49,14 57,10 65,12 76,5 85,8 94,4 100,6',
+          '0,24 8,18 16,20 25,10 34,15 43,9 51,14 59,10 68,13 76,6 84,9 92,4 100,6',
+          '0,9 10,17 18,12 27,23 35,16 43,19 52,8 61,14 70,7 78,14 87,15 94,21 100,18',
+          '0,25 7,21 14,22 22,17 29,20 38,11 47,17 54,15 61,19 70,10 76,14 84,7 91,9 100,3',
+        ][i]
+        return (
+          '<svg class="spark" aria-hidden="true" viewBox="0 0 100 34" preserveAspectRatio="none"><defs><linearGradient id="s' +
+          i +
+          '" x1="0" y1="0" x2="0" y2="1"><stop stop-color="' +
+          color +
+          '" stop-opacity=".19"/><stop offset="100%" stop-color="' +
+          color +
+          '" stop-opacity=".01"/></linearGradient></defs><polygon points="' +
+          line +
+          ' 100,34 0,34" fill="url(#s' +
+          i +
+          ')"/><polyline points="' +
+          line +
+          '" fill="none" stroke="' +
+          color +
+          '" stroke-width="2" stroke-linejoin="round"/></svg>'
+        )
+      }
+      function stats() {
+        const vals = [
+          ['健康渠道', '6 <em>/ 12</em>', '4 条含异常模型'],
+          [
+            '最终成功率',
+            ['99.92', '99.95', '99.96'][s.range] + '<em>%</em>',
+            '首选成功率 ' + ['99.26', '99.37', '99.42'][s.range] + '%',
+          ],
+          ['首字 P95', ['2.16', '1.94', '1.82'][s.range] + ' <em>秒</em>', '流式请求 · 有效首字'],
+          [
+            '重试挽回',
+            ['7', '28', '319'][s.range] + ' <em>次</em>',
+            '共发生 ' + ['9', '32', '326'][s.range] + ' 次切换',
+          ],
+        ]
+        return (
+          '<div class="stats">' +
+          vals
+            .map(
+              ([l, v, b], i) =>
+                '<div class="stat"><div class="label">' +
+                l +
+                '</div><strong>' +
+                v +
+                '</strong><small>' +
+                b +
+                '</small>' +
+                spark(i) +
+                '</div>',
+            )
+            .join('') +
+          '</div>'
+        )
+      }
+
+      const ranges = ['15 分钟', '1 小时', '24 小时']
+      function heading(desc, buttons) {
+        return (
+          '<div class="between wrap heading"><div><h1>' +
+          pages[s.page] +
+          '</h1><p>' +
+          desc +
+          '</p></div><div class="flex wrap">' +
+          buttons +
+          '</div></div>'
+        )
+      }
+      function strip(d, interactive = false) {
+        const marks = Array.from({ length: 24 }, (_, i) => {
+          let k = 'ok'
+          if ((i + d.id) % 23 === 0 && d.id % 2 === 0) k = 'slow'
+          if (d.status === 'bad' && i >= 16) k = i >= 19 ? 'bad' : 'slow'
+          if (d.status === 'slow' && (i === 6 || i === 11 || i === 15 || i >= 21)) k = 'slow'
+          if (d.status === 'warm' && i >= 13) k = i < 19 ? 'bad' : 'warm'
+          if (d.status === 'idle') k = 'idle'
+          const end = 24 - i,
+            start = end - 1
+          let desc = end + '～' + start + ' 小时前 · ' + labels[k]
+          if (k === 'ok') desc += ' · 正常完成'
+          if (k === 'bad') desc += ' · 上游 502'
+          if (k === 'slow') desc += ' · 首字延迟升高'
+          return (
+            '<i class="' +
+            k +
+            '" data-tip="' +
+            desc +
+            '" aria-label="' +
+            desc +
+            '" ' +
+            (interactive ? 'tabindex="0"' : '') +
+            '></i>'
+          )
+        }).join('')
+        return '<div class="strip" aria-label="过去 24 小时的健康趋势">' + marks + '</div>'
+      }
+      const legend = () =>
+        '<div class="legend">' +
+        Object.entries(labels)
+          .map(([k, t]) => '<span class="' + k + '"><i class="dot"></i>' + t + '</span>')
+          .join('') +
+        '</div>'
+      function channelPage() {
+        const manage = s.page === 'channel'
+        return (
+          heading(
+            manage ? '按上游分组查看渠道配置及健康情况' : '全站概况 · 统计截至演示日 18:00',
+            '<div class="range">' +
+              ranges.map((v, i) => pill('range', i, v)).join('') +
+              '</div><button class="btn primary" data-page="route">' +
+              icon('route', 16) +
+              '故障演练</button>',
+          ) +
+          (manage ? '' : stats()) +
+          '<section class="panel"><div class="between phead wrap"><h2>' +
+          (manage ? '渠道目录' : '渠道健康') +
+          ' <small id="counter"></small></h2>' +
+          link('按模型比较', 'data-page="pool"') +
+          '</div><div id="tabs" class="tabs"></div>' +
+          '<div class="flex tools wrap"><label class="search">' +
+          icon('search', 16) +
+          '<input id="query" type="search" placeholder="搜索渠道名称或 ID" aria-label="搜索渠道名称或 ID"></label>' +
+          select('vendor', '全部供应商', sources, true) +
+          select('model', '全部模型', models, true) +
+          '<button class="mutedBtn" data-clear>清除筛选</button><div class="group" style="margin-left:auto">' +
+          ['list', 'grid']
+            .map(
+              (v, i) =>
+                '<button aria-label="' +
+                ['列表', '卡片'][i] +
+                '" title="' +
+                ['列表', '卡片'][i] +
+                '" data-view="' +
+                v +
+                '" class="icon ' +
+                (s.view === v ? 'chosen' : '') +
+                '">' +
+                icon(v) +
+                '</button>',
+            )
+            .join('') +
+          '</div></div><div id="rows"></div><div class="footer between wrap">' +
+          legend() +
+          '<small>健康趋势固定显示过去 24 小时</small></div></section><p class="minor">按异常最严重的模型标记渠道。未筛选模型时，首字列显示各模型中最慢的 P95。顶部指标仅随时间范围变化。</p>'
+        )
+      }
+      function statusCell(d) {
+        const mixed = !s.model && d.first !== d.second
+        return badge(d.status) + (mixed ? '<small class="sub">部分异常 · 1/2</small>' : '')
+      }
+      function card(d) {
+        return (
+          '<article class="panel card" data-detail="' +
+          d.id +
+          '"><div class="between wrap">' +
+          titleName(d) +
+          badge(d.status) +
+          '</div><div class="trio"><div><small>成功率</small><b>' +
+          rateText(d) +
+          '</b></div><div><small>首字 P95</small><b>' +
+          tt(d) +
+          '</b></div><div><small>并发</small><b>' +
+          d.used +
+          ' / ' +
+          d.cap +
+          '</b></div></div>' +
+          '<div class="between small" style="margin-bottom:7px"><span>过去 24 小时</span><span>' +
+          num(d.total) +
+          ' 次尝试</span></div>' +
+          strip(d) +
+          '<div class="between wrap" style="margin-top:14px"><small>健康模型 ' +
+          [d.first, d.second].filter((k) => k === 'ok').length +
+          ' / 2　' +
+          (s.page === 'channel' ? '优先级 10 · 权重 0' : '') +
+          '</small>' +
+          link('健康详情', 'data-detail="' + d.id + '"') +
+          '</div></article>'
+        )
+      }
+      const tt = (d) => (d.status === 'idle' ? '—' : d.ttft.toFixed(2) + ' s')
+      const rateText = (d) => (d.status === 'idle' ? '—' : d.rate.toFixed(2) + '%')
+      const sortHead = (key, name) =>
+        '<th><button class="flex" data-sort="' +
+        key +
+        '">' +
+        name +
+        (s.sort === key ? (s.asc ? ' ↑' : ' ↓') : icon('sort', 12)) +
+        '</button></th>'
+      function listRows() {
+        const base = data
+          .filter(
+            (d) =>
+              (!s.vendor || d.vendor === s.vendor) &&
+              (!s.model || families[d.f].includes(s.model)) &&
+              (d.name + ' #' + d.id).toLowerCase().includes(s.search.trim().toLowerCase()),
+          )
+          .map(summary)
+        const shown = base.filter((d) => s.filter === 'all' || s.filter === d.status)
+        if (s.sort)
+          shown.sort(
+            (a, b) =>
+              Number(a.status === 'idle') - Number(b.status === 'idle') ||
+              (a[s.sort] - b[s.sort]) * (s.asc ? 1 : -1),
+          )
+        $('tabs').innerHTML = Object.entries({ all: '全部', ...labels })
+          .map(([k, l]) =>
+            pill(
+              'filter',
+              k,
+              l +
+                ' <span class="count">' +
+                base.filter((d) => k === 'all' || k === d.status).length +
+                '</span>',
+            ),
+          )
+          .join('')
+        $('counter').textContent = '· ' + shown.length + ' 条'
+        if (!shown.length) {
+          $('rows').innerHTML =
+            '<div class="empty">' +
+            icon('search', 28) +
+            '<h3>没有匹配的渠道</h3><button class="btn" data-clear>显示全部渠道</button></div>'
+          return
+        }
+        const extra = s.page === 'channel'
+        $('rows').innerHTML =
+          s.view === 'grid'
+            ? '<div class="cards">' + shown.map(card).join('') + '</div>'
+            : '<div class="scroller"><table><thead><tr><th>渠道 / 上游倍率</th><th>健康状态</th>' +
+              sortHead('rate', '成功率') +
+              sortHead('ttft', '首字 P95') +
+              (extra ? '<th>优先级 / 权重</th>' : '<th class="optional">TPS</th>') +
+              sortHead('total', '尝试数') +
+              '<th>并发</th><th class="chartcol" style="width:18%">24 小时趋势</th><th></th></tr></thead><tbody>' +
+              shown
+                .map(
+                  (d) =>
+                    '<tr data-detail="' +
+                    d.id +
+                    '"><td>' +
+                    titleName(d) +
+                    '</td><td>' +
+                    statusCell(d) +
+                    '</td><td>' +
+                    rateText(d) +
+                    '</td><td>' +
+                    tt(d) +
+                    '</td>' +
+                    (extra
+                      ? '<td>10 / 0</td>'
+                      : '<td class="optional">' + (d.status === 'idle' ? '—' : d.tps) + '</td>') +
+                    '<td>' +
+                    num(d.total) +
+                    '</td><td>' +
+                    meter(d) +
+                    '</td><td>' +
+                    strip(d) +
+                    '</td><td>' +
+                    iconBtn('right', '查看 ' + d.name, 'data-detail="' + d.id + '"') +
+                    '</td></tr>',
+                )
+                .join('') +
+              '</tbody></table></div>'
+      }
+      function scored(m, floor = 99.5) {
+        return data
+          .filter((d) => families[d.f].includes(m))
+          .map((d) => {
+            const a = rowFor(d, m)
+            const qualified = a.status === 'ok' && a.rate >= floor && a.used < a.cap
+            // 为演示可解释的门槛与排序，简化为可靠性、耗时两个维度。
+            const stable = Math.max(0, 100 - (100 - a.rate) * 20),
+              speed = Math.max(0, Math.min(100, 115 - 2.5 * a.time))
+            return { ...a, qualified, stable, speed, score: Math.round(0.6 * stable + 0.4 * speed) }
+          })
+          .sort(
+            (a, b) =>
+              Number(b.qualified) - Number(a.qualified) ||
+              Number(a.status === 'idle') - Number(b.status === 'idle') ||
+              b.score - a.score ||
+              a.cost - b.cost,
+          )
+      }
+      function poolPage() {
+        const rows = scored(s.pool),
+          ready = rows.filter((d) => d.qualified),
+          best = ready[0],
+          alt = ready.find((d) => d.domain !== best.domain)
+        const candidate = (d) => (d ? d.name : '暂无合格渠道')
+        return (
+          heading(
+            '按具体模型比较上游 · 最近 ' + ranges[s.range],
+            '<button class="btn primary" data-page="route">' + icon('route') + '演练此模型</button>',
+          ) +
+          '<div class="stack"><div class="poolMenu">' +
+          models
+            .map(
+              (m) =>
+                '<button data-pool="' +
+                m +
+                '" class="btn ' +
+                (s.pool === m ? 'chosen' : '') +
+                '">' +
+                m +
+                '</button>',
+            )
+            .join('') +
+          '</div>' +
+          '<section class="panel hero"><div><div class="green flex">' +
+          icon('check', 16) +
+          '模拟首选</div><div class="headline">' +
+          candidate(best) +
+          '</div><small>' +
+          (best ? '平均 ' + best.time + ' 秒 · 完整成功率 ' + rateText(best) : '需要补充可用线路') +
+          '</small></div><div><small>可用独立来源</small><div class="headline">' +
+          new Set(ready.map((d) => d.domain)).size +
+          ' 家</div><small>' +
+          ready.length +
+          ' / ' +
+          rows.length +
+          ' 条通过门槛</small></div><div><small>独立备用</small><div class="headline" style="font-size:17px">' +
+          candidate(alt) +
+          '</div><small>' +
+          (alt ? '已避开首选供应源' : '单一来源风险') +
+          '</small></div></section>' +
+          '<div class="panel"><div class="phead between wrap"><h2>' +
+          s.pool +
+          ' · 渠道排名</h2>' +
+          badge('warm', '模拟排序') +
+          '</div><div class="scroller"><table><thead><tr><th>排名</th><th>渠道 / 上游倍率</th><th>状态</th><th>成功率</th><th>平均耗时</th><th>首字 P95</th><th>评分</th><th>调度建议</th></tr></thead><tbody>' +
+          rows
+            .map(
+              (d, i) =>
+                '<tr data-detail="' +
+                d.id +
+                '"><td>' +
+                (d.qualified ? i + 1 : '—') +
+                '</td><td>' +
+                titleName(d) +
+                '</td><td>' +
+                badge(d.status) +
+                '</td><td>' +
+                rateText(d) +
+                '</td><td>' +
+                (d.status === 'idle' ? '—' : d.time + ' s') +
+                '</td><td>' +
+                tt(d) +
+                '</td><td>' +
+                (d.status === 'idle' ? '—' : d.score) +
+                '</td><td>' +
+                (d === best
+                  ? badge('ok', '首选')
+                  : d === alt
+                    ? badge('warm', '独立备用')
+                    : d.qualified
+                      ? '备选'
+                      : d.status === 'ok'
+                        ? '低于门槛'
+                        : tones[d.status]) +
+                '</td></tr>',
+            )
+            .join('') +
+          '</tbody></table></div><div class="footer small">点击任意渠道查看各模型表现。首选和备用均为模拟建议，不会改变实际分配。</div></div>' +
+          '<section class="panel pad stack"><h2>为什么这样排？</h2><p>' +
+          (best
+            ? '在健康且成功率达到 99.5% 的线路中，' + best.name + ' 的综合得分最高。'
+            : '当前没有线路符合主力条件。') +
+          (alt ? '若首选供应商故障，可由 ' + alt.name + ' 接管。' : '当前缺少独立的合格备用渠道。') +
+          '</p><div class="note">本页为便于比较 30 秒与 10 秒的取舍，简化为可靠性分 × 60% + 耗时分 × 40%。实际方案还要按模型校准首字、输出速度与波动。倍率仅用于同分时择优。</div><small>可靠性分 = 100 − 失败率百分点 × 20　·　耗时分 = 115 − 平均秒数 × 2.5　·　两项均限制在 0～100。</small></section></div>'
+        )
+      }
+      function steps(items) {
+        return (
+          '<div class="timeline">' +
+          items
+            .map(([title, info, k]) => '<div class="' + k + '"><b>' + title + '</b><p>' + info + '</p></div>')
+            .join('') +
+          '</div>'
+        )
+      }
+      function simulate() {
+        const all = scored(s.pool, s.floor),
+          qualified = all.filter((d) => d.qualified)
+        const old =
+          all.find((d) => d.id === 33 && s.pool === models[0]) ||
+          qualified[1] ||
+          all.find((d) => d.status === 'ok')
+        let first = qualified[0],
+          log = [],
+          dest = null
+        log.push([
+          '筛选 ' + s.pool + ' 的候选线路',
+          all.length +
+            ' 条支持模型，' +
+            qualified.length +
+            ' 条健康且成功率达到 ' +
+            s.floor.toFixed(2) +
+            '%。',
+          'warm',
+        ])
+        if (s.who === 'old' && old?.qualified) {
+          first = old
+          log.push(['命中老用户粘性', old.name + ' 仍然健康，沿用原绑定。', 'ok'])
+        } else if (first)
+          log.push([
+            '选择 ' + first.name,
+            '成功率 ' + rateText(first) + '，平均 ' + first.time + ' 秒，综合 ' + first.score + ' 分。',
+            'ok',
+          ])
+        if (!first)
+          log.push(['没有符合门槛的渠道', '降低演示门槛或选择其他模型。不会越权使用其他模型。', 'bad'])
+        else if (s.scenario === 'normal') {
+          dest = first
+          log.push(['请求完整成功', '将本次成功线路写入会话偏好。', 'ok'])
+        } else if (s.scenario === 'stream')
+          log.push(['已输出后断流', '停止重试，避免重复输出。记录失败，不写入成功粘性。', 'bad'])
+        else {
+          const backup = qualified.find((d) => d.domain !== first.domain)
+          log.push([first.name + ' 返回 502', '响应尚未提交，模拟该站点故障。排除同源线路。', 'bad'])
+          if (!s.retry)
+            log.push(['已用尽重试预算', '最大重试为 0，本次直接结束。后续新请求可避开故障来源。', 'slow'])
+          else if (!backup) log.push(['缺少独立备用', '没有符合门槛的独立线路，本次请求失败。', 'bad'])
+          else {
+            dest = backup
+            log.push([
+              '切换至 ' + dest.name,
+              '备用与首选来源独立，完整成功，更新粘性。渠道侧记录一败一成，用户侧记录一次成功。',
+              'ok',
+            ])
+          }
+        }
+        return (
+          '<div class="banner ' +
+          (dest ? '' : 'bad') +
+          '">' +
+          icon(dest ? 'check' : 'info') +
+          (dest ? '用户请求成功' : '用户请求未完成') +
+          '</div><div class="small" style="margin-top:20px">最终成功渠道</div><div class="headline">' +
+          (dest ? dest.name : '无') +
+          '</div>' +
+          steps(log) +
+          '<div class="rule" style="margin-top:22px;padding-top:14px">' +
+          link('返回模型池查看排名', 'data-page="pool"') +
+          '</div>'
+        )
+      }
+      function routePage() {
+        return (
+          heading(
+            '用一条模拟文本请求验证速度、粘性与重试策略',
+            '<button class="btn" data-demo>载入 30 秒 / 10 秒示例</button>',
+          ) +
+          '<div class="pair"><section class="panel pad scenario stack"><h2>演练条件</h2><label>模型' +
+          select('pool', '模型', models) +
+          '</label><div class="pair"><label>请求来源' +
+          select('who', '请求来源', [
+            ['new', '新会话'],
+            ['old', '老用户 · 优先原绑定'],
+          ]) +
+          '</label><label>最大重试' +
+          select('retry', '最大重试', [
+            [0, '0 次'],
+            [1, '1 次'],
+          ]) +
+          '</label></div><label>首选渠道表现' +
+          select('scenario', '首选渠道表现', [
+            ['normal', '完整成功'],
+            ['fail', '首字前返回 502 · 站点故障'],
+            ['stream', '已经输出 · 中途断流'],
+          ]) +
+          '</label><div><div class="between"><span>主力成功率门槛</span><b class="blue" id="floorVal">' +
+          s.floor.toFixed(2) +
+          '%</b></div><input class="slider" aria-label="成功率门槛" type="range" id="floor" min="98" max="100" step="0.05" value="' +
+          s.floor +
+          '"><div class="between small"><span>98%</span><span>100%</span></div></div><div class="note">' +
+          (s.pool === models[0]
+            ? '试试把门槛从 99.50% 提到 99.90%，观察 10 秒快线与 30 秒稳线的首选变化。老用户预设绑定 30 秒线路。'
+            : '演练按当前统计窗口比较，老用户预设偏好可用备选。') +
+          '</div><small>当前统计窗口为 ' +
+          ranges[s.range] +
+          '。门槛与重试仅对演练生效，模型池排名使用默认门槛。</small></section><section class="panel pad"><h2 style="margin-bottom:18px">选路过程</h2><div id="result" aria-live="polite">' +
+          simulate() +
+          '</div></section></div>'
+        )
+      }
+
+      function closeDetail() {
+        $('overlay').replaceChildren()
+        document.body.style.overflow = ''
+        $('tip').hidden = true
+        if (opener?.isConnected) opener.focus({ preventScroll: true })
+        opener = null
+      }
+      function detail(id, j) {
+        const d = byId(id),
+          pair = families[d.f].map((m) => rowFor(d, m))
+        const idx = j ?? Math.max(0, families[d.f].indexOf(s.page === 'pool' ? s.pool : s.model))
+        const a = pair[idx]
+        if (!$('dialog')) opener = document.activeElement
+        document.body.style.overflow = 'hidden'
+        $('overlay').innerHTML =
+          '<div class="shade"><section class="drawer" id="dialog" role="dialog" aria-modal="true" aria-label="渠道健康详情"><div class="top between"><h2>渠道健康详情</h2>' +
+          iconBtn('close', '关闭详情', 'data-close') +
+          '</div><div class="flex"><span class="family ' +
+          d.f +
+          '">' +
+          icon(d.f, 21) +
+          '</span><div><h2>' +
+          d.name +
+          '</h2><small>#' +
+          d.id +
+          '　' +
+          d.vendor +
+          '　上游倍率 ×' +
+          d.cost.toFixed(2) +
+          '</small></div></div>' +
+          '<div class="trio"><div><small>健康模型</small><b>' +
+          pair.filter((x) => x.status === 'ok').length +
+          ' / 2</b></div><div><small>当前并发</small><b>' +
+          d.used +
+          ' / ' +
+          d.cap +
+          '</b></div><div><small>主动测试 · 独立统计</small><b>' +
+          (d.id === 33 ? '2.18 s' : d.ttft.toFixed(2) + ' s') +
+          '</b><small>' +
+          (d.id === 33 ? '15 天前' : '30 分钟前') +
+          '</small></div></div><div class="between wrap"><h2>模型表现</h2><small>最近 ' +
+          ranges[s.range] +
+          '</small></div><div class="scroller" style="margin-top:12px"><table><thead><tr><th>模型</th><th>状态</th><th>成功率</th><th>首字 P95</th><th>TPS</th><th>横向比较</th></tr></thead><tbody>' +
+          pair
+            .map(
+              (x, i) =>
+                '<tr style="' +
+                (i === idx ? 'background:#f4f9ff' : '') +
+                '"><td><button data-focusmodel="' +
+                i +
+                '" data-id="' +
+                d.id +
+                '" class="blue">' +
+                x.model +
+                '</button></td><td>' +
+                badge(x.status) +
+                '</td><td>' +
+                rateText(x) +
+                '</td><td>' +
+                tt(x) +
+                '</td><td>' +
+                (x.status === 'idle' ? '—' : x.tps) +
+                '</td><td>' +
+                link('模型池', 'data-pool="' + x.model + '"') +
+                '</td></tr>',
+            )
+            .join('') +
+          '</tbody></table></div>' +
+          '<div class="minor">选择模型名称切换下方趋势，或进入模型池比较其他上游。</div><h3>' +
+          a.model +
+          ' · 24 小时健康趋势</h3>' +
+          strip(a, true) +
+          '<div class="between minor"><span>24 小时前</span><span>12 小时前</span><span>现在</span></div>' +
+          legend() +
+          '<div class="trio"><div><small>有效尝试</small><b>' +
+          num(a.total) +
+          '</b></div><div><small>失败次数</small><b>' +
+          a.failures +
+          '</b></div><div><small>平均完成耗时</small><b>' +
+          (a.status === 'idle' ? '—' : a.time + ' 秒') +
+          '</b></div></div>' +
+          '<h3>近期事件</h3>' +
+          steps([
+            ['18:00 · ' + labels[a.status], tones[a.status], a.status],
+            a.status === 'bad'
+              ? ['13:00 · 暂停该模型', '同组其他模型独立评估，未自动停用整个渠道。', 'bad']
+              : a.status === 'warm'
+                ? ['13:00 · 恢复探测通过', '先开放少量会话，等待真实请求验证。', 'warm']
+                : ['12:00 · 更新统计窗口', '主动探测和客户调用分别记录，状态按具体模型计算。', 'idle'],
+          ]) +
+          '<div class="rule between wrap" style="margin-top:22px;padding-top:16px"><small>此处只展示演示数据</small><button class="btn primary" data-pool="' +
+          a.model +
+          '">查看 ' +
+          a.model +
+          ' 模型池 ' +
+          icon('arrow', 15) +
+          '</button></div></section></div>'
+        $('dialog').querySelector('[data-close]').focus({ preventScroll: true })
+      }
+      function render() {
+        $('tip').hidden = true
+        const menu = Object.entries(pages)
+          .map(
+            ([k, t]) =>
+              '<button data-page="' +
+              k +
+              '" class="' +
+              (k === s.page ? 'active' : '') +
+              '" ' +
+              (k === s.page ? 'aria-current="page"' : '') +
+              '>' +
+              icon(k, 18) +
+              t +
+              '</button>',
+          )
+          .join('')
+        $('nav').innerHTML = $('mobile').innerHTML = menu
+        $('brand').innerHTML = logo + 'Token AI Gate'
+        $('crumb').innerHTML =
+          '<span class="desk muted">管理员</span><span class="mobile brand" style="margin:0;border:0">' +
+          logo +
+          'Token AI Gate</span><span class="desk">' +
+          icon('right', 14) +
+          '</span><b class="desk">' +
+          pages[s.page] +
+          '</b>'
+        if (s.page === 'pool') $('app').innerHTML = poolPage()
+        else if (s.page === 'route') $('app').innerHTML = routePage()
+        else {
+          $('app').innerHTML = channelPage()
+          $('query').value = s.search
+          listRows()
+        }
+      }
+      function changePage(page) {
+        closeDetail()
+        if (s.page !== page && ['health', 'channel'].includes(page))
+          s.view = page === 'channel' || innerWidth < 810 ? 'grid' : 'list'
+        s.page = page
+        render()
+        window.scrollTo(0, 0)
+      }
+      document.addEventListener('click', (e) => {
+        if (e.target.classList.contains('shade')) {
+          closeDetail()
+          return
+        }
+        const el = e.target.closest('button,[data-detail]')
+        if (!el) return
+        const d = el.dataset
+        if ('close' in d) {
+          closeDetail()
+          return
+        }
+        if ('reset' in d) {
+          s = initial()
+          changePage('health')
+          return
+        }
+        if ('demo' in d) {
+          s = { ...initial(), page: 'route' }
+          render()
+          return
+        }
+        if ('focusmodel' in d) {
+          detail(d.id, Number(d.focusmodel))
+          return
+        }
+        if (d.detail) {
+          detail(d.detail)
+          return
+        }
+        if (d.pool) {
+          s.pool = d.pool
+          changePage('pool')
+          return
+        }
+        if (d.page) {
+          if (d.page === 'pool' && s.model && ['channel', 'health'].includes(s.page)) s.pool = s.model
+          changePage(d.page)
+          return
+        }
+        if ('clear' in d) Object.assign(s, { vendor: '', model: '', filter: 'all', search: '', sort: '' })
+        if (d.range) s.range = Number(d.range)
+        if (d.view) s.view = d.view
+        if (d.filter) s.filter = d.filter
+        if (d.sort) {
+          s.asc = s.sort === d.sort ? !s.asc : d.sort === 'ttft'
+          s.sort = d.sort
+        }
+        render()
+      })
+      document.addEventListener('change', (e) => {
+        const k = e.target.dataset.field
+        if (!k) return
+        s[k] = k === 'retry' ? Number(e.target.value) : e.target.value
+        if (k === 'vendor' || k === 'model') s.filter = 'all'
+        render()
+        document.querySelector('[data-field="' + k + '"]')?.focus({ preventScroll: true })
+      })
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'query') {
+          s.search = e.target.value
+          listRows()
+        }
+        if (e.target.id === 'floor') {
+          s.floor = Number(e.target.value)
+          $('floorVal').textContent = s.floor.toFixed(2) + '%'
+          $('result').innerHTML = simulate()
+        }
+      })
+      document.addEventListener('keydown', (e) => {
+        const dialog = $('dialog')
+        if (!dialog) return
+        if (e.key === 'Escape') closeDetail()
+        if (e.key === 'Tab') {
+          const controls = dialog.querySelectorAll('button,[tabindex="0"]'),
+            first = controls[0],
+            last = controls[controls.length - 1]
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault()
+            last.focus()
+          }
+          if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }
+      })
+      function showTip(e) {
+        const msg = e.target.dataset?.tip
+        if (!msg) return
+        const t = $('tip'),
+          r = e.target.getBoundingClientRect()
+        t.textContent = msg
+        t.hidden = false
+        t.style.left =
+          Math.max(6, Math.min(innerWidth - t.offsetWidth - 6, r.left - t.offsetWidth / 2)) + 'px'
+        t.style.top = (r.top > 50 ? r.top - t.offsetHeight - 7 : r.bottom + 6) + 'px'
+      }
+      ;['mouseover', 'focusin'].forEach((k) => document.addEventListener(k, showTip))
+      ;['mouseout', 'focusout', 'scroll'].forEach((k) =>
+        document.addEventListener(
+          k,
+          () => {
+            $('tip').hidden = true
+          },
+          true,
+        ),
+      )
+      render()
+    </script>
+  </body>
+</html>

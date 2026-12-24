@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Recovered requests": "Yêu cầu thành công sau khi thử lại",
+    "Upstream attempts": "Số lần gọi thượng nguồn",
+    "First data P95": "Dữ liệu đầu tiên P95",
+    "First data P95 (successful)": "Dữ liệu đầu tiên P95 (thành công)",
+    "Fewer than 30 samples": "Dưới 30 mẫu",
+    "No HTTP response": "Không có phản hồi HTTP",
+    "Performance metrics are disabled": "Đã tắt thống kê hiệu suất",
+    "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.": "Thống kê lượt gọi HTTP văn bản từ khi phiên bản này khởi động. Loại trừ kiểm tra và hủy. Mỗi lần thử lại được tính riêng.",
+    "Only the latest 32,768 attempts are retained. This window is incomplete.": "Chỉ lưu 32.768 lần thử gần nhất. Dữ liệu trong khoảng này chưa đầy đủ.",
     "Upstream cost {{cost}}": "Chi phí nhà cung cấp {{cost}}",
     "Loss {{amount}}": "Lỗ {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "Yêu cầu của kênh bật công cụ hoặc tìm kiếm trên web. So sánh chi phí yêu cầu chỉ dùng văn bản.",
@@ -813,6 +822,8 @@
     "Available Rewards": "Phần thưởng hiện có",
     "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.": "Các biến khả dụng: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}} và các đường dẫn như {{current.roles}}.",
     "Average latency": "Độ trễ trung bình",
+    "Average latency (failed)": "Độ trễ trung bình (thất bại)",
+    "Average latency (successful)": "Độ trễ trung bình (thành công)",
     "Average latency, TTFT, and success rate by group": "Độ trễ trung bình, TTFT và tỷ lệ thành công theo nhóm",
     "Average latency, TTFT, TPS, and success rate": "Độ trễ trung bình, TTFT, TPS và tỷ lệ thành công",
     "Average RPM": "RPM trung bình",

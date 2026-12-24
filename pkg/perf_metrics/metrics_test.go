@@ -16,6 +16,101 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestChannelAttemptsAcrossRetry(t *testing.T) {
+	hotBuckets.Clear()
+	t.Cleanup(hotBuckets.Clear)
+	now := time.Now()
+	ctx := context.Background()
+	store := newAttemptStore(8)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "test-text", UsingGroup: "first", StartTime: now.Add(-10 * time.Second),
+		RelayFormat: types.RelayFormatOpenAIResponses, IsStream: true,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 11, UpstreamModelName: "mapped-a"},
+	}
+	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-9 * time.Second), Status: 502}
+	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 502), now.Add(-5*time.Second))
+	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: 22, UpstreamModelName: "mapped-b"}
+	info.UsingGroup = "second"
+	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-3 * time.Second), FirstData: now.Add(-2 * time.Second), Status: 200}
+	store.finish(ctx, info, "B", nil, now)
+	store.finish(ctx, info, "B", nil, now) // already consumed
+	RecordRelayResult(ctx, info, nil)
+
+	result := store.snapshot(now, 15*time.Minute)
+	require.Len(t, result.Rows, 2)
+	a, b := result.Rows[0], result.Rows[1]
+	assert.Equal(t, 11, a.ChannelID)
+	assert.Equal(t, 1, a.Failures)
+	assert.Zero(t, a.Recovered)
+	assert.Equal(t, 502, a.LastStatus)
+	assert.Equal(t, int64(4000), a.AverageMs)
+	assert.Nil(t, a.FirstDataP95Ms)
+	assert.Equal(t, 22, b.ChannelID)
+	assert.Equal(t, "mapped-b", b.UpstreamModel)
+	assert.Equal(t, "second", b.Group)
+	assert.Equal(t, 1, b.Attempts)
+	assert.Zero(t, b.Failures)
+	assert.Equal(t, 1, b.Recovered)
+	assert.Equal(t, int64(3000), b.AverageMs)
+	require.NotNil(t, b.FirstDataP95Ms)
+	assert.Equal(t, int64(1000), *b.FirstDataP95Ms)
+	var requests, successes int64
+	hotBuckets.Range(func(_, v any) bool {
+		counts := v.(*atomicBucket).snapshot()
+		requests += counts.requestCount
+		successes += counts.successCount
+		return true
+	})
+	assert.Equal(t, int64(1), requests)
+	assert.Equal(t, int64(1), successes)
+}
+
+func TestChannelAttemptsExcludeNonTrafficAndExpire(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	store := newAttemptStore(2)
+	ctx := context.Background()
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, OriginModelName: "text", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 9}}
+	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 500), now) // no network call
+	info.IsChannelTest = true
+	info.AttemptTiming.Started = now.Add(-time.Second)
+	store.finish(ctx, info, "A", nil, now)
+	info.IsChannelTest = false
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	info.AttemptTiming.Started = now.Add(-time.Second)
+	store.finish(canceled, info, "A", nil, now)
+	info.AttemptTiming.Started = now.Add(-time.Second)
+	store.finish(ctx, info, "A", types.InitOpenAIError("invalid_request_error", 400), now)
+	assert.Empty(t, store.snapshot(now, time.Hour).Rows)
+
+	info.IsStream = true
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.RequireTerminal()
+	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-time.Second), Status: 200}
+	store.finish(ctx, info, "A", nil, now)
+	stream := store.snapshot(now, time.Hour)
+	require.Len(t, stream.Rows, 1)
+	assert.Equal(t, 1, stream.Rows[0].Failures)
+	assert.Equal(t, 200, stream.Rows[0].LastStatus)
+	assert.True(t, stream.Rows[0].LastFailed, "HTTP 200 does not imply a complete stream")
+	info.StreamStatus = nil
+	info.IsStream = false
+	for _, offset := range []time.Duration{time.Minute, 16 * time.Minute} {
+		info.AttemptTiming.Started = now.Add(offset - time.Second)
+		store.finish(ctx, info, "A", nil, now.Add(offset))
+	}
+	full := store.snapshot(now.Add(16*time.Minute), time.Hour)
+	require.Len(t, full.Rows, 1)
+	assert.True(t, full.Truncated)
+	assert.Equal(t, 2, full.Rows[0].Attempts)
+	recent := store.snapshot(now.Add(17*time.Minute), 15*time.Minute)
+	require.Len(t, recent.Rows, 1)
+	assert.False(t, recent.Truncated)
+	assert.Equal(t, 1, recent.Rows[0].Attempts)
+	assert.Empty(t, store.snapshot(now.Add(2*time.Hour), time.Hour).Rows)
+}
+
 func TestClassifyRelayOutcome(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -346,4 +441,42 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestChannelHealthSeparatesEmptyAndSuccessfulStreams(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	ctx := context.Background()
+	store := newAttemptStore(4)
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAIResponses, OriginModelName: "chat", IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 1}}
+	for _, reason := range []relaycommon.StreamEndReason{relaycommon.StreamEndReasonDone, relaycommon.StreamEndReasonEOF} {
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.SetEndReason(reason, nil)
+		info.StreamStatus.MarkNoEvent("", 0)
+		assert.Equal(t, OutcomeFailure, ClassifyRelayOutcome(ctx, info, nil))
+		info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-100 * time.Millisecond), Status: 200}
+		store.finish(ctx, info, "A", nil, now)
+	}
+	failed := store.snapshot(now, time.Hour).Rows
+	require.Len(t, failed, 1)
+	assert.Nil(t, failed[0].SuccessAverageMs)
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.MarkCompleted()
+	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-10 * time.Second), FirstData: now.Add(-9 * time.Second), Status: 200}
+	store.finish(ctx, info, "A", nil, now)
+	row := store.snapshot(now, time.Hour).Rows[0]
+	assert.Equal(t, 2, row.Failures)
+	assert.Equal(t, 1, row.Recovered)
+	assert.Equal(t, int64(3400), row.AverageMs)
+	require.NotNil(t, row.SuccessAverageMs)
+	require.NotNil(t, row.FailureAverageMs)
+	assert.Equal(t, int64(10000), *row.SuccessAverageMs)
+	assert.Equal(t, int64(100), *row.FailureAverageMs)
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.MarkFailed("server_error", "", 500)
+	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-6 * time.Second), FirstData: now.Add(-time.Second), Status: 200}
+	store.finish(ctx, info, "A", nil, now)
+	row = store.snapshot(now, time.Hour).Rows[0]
+	require.NotNil(t, row.FirstDataP95Ms)
+	assert.Equal(t, 1, row.FirstDataCount)
+	assert.Equal(t, int64(1000), *row.FirstDataP95Ms)
 }

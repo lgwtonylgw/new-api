@@ -189,6 +189,10 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
+	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		return nil, apiErr
+	}
+
 	if streamErr != nil {
 		return nil, streamErr
 	}

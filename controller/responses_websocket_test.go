@@ -40,6 +40,8 @@ var responsesWSTestUserSequence atomic.Int64
 
 func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Helper()
+	// Relay and rate-limit errors use the same translations as the HTTP server.
+	require.NoError(t, i18n.Init())
 	previousDB := model.DB
 	previousLogDB := model.LOG_DB
 	previousType := common.MainDatabaseType()
@@ -1513,6 +1515,78 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			requests, successes := waitPerfCounters(t, 1)
 			assert.Equal(t, int64(1), requests)
 			assert.Zero(t, successes)
+		})
+	}
+}
+
+func TestEmptyStreamRetryAndRefund(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("retry=%t", retry), func(t *testing.T) {
+			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
+			previous := common.RetryTimes
+			common.RetryTimes = 0
+			t.Cleanup(func() { common.RetryTimes = previous })
+			fixture.channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true, NoChargeEmptyFailure: true})
+			require.NoError(t, model.DB.Save(fixture.channel).Error)
+			var primary, backup atomic.Int32
+			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
+				primary.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			}
+			if retry {
+				common.RetryTimes = 1
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					backup.Add(1)
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"id":"resp_backup","status":"completed","usage":{"input_tokens":12,"output_tokens":1,"total_tokens":13}}}`+"\n\n")
+				}))
+				t.Cleanup(upstream.Close)
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", fixture.channel.Id).Update("priority", 10).Error)
+				channel := &model.Channel{Name: "backup", Key: "backup-test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Group: "default", Models: "ws-billing", BaseURL: &upstream.URL, ModelMapping: fixture.channel.ModelMapping, Priority: common.GetPointer(int64(1))}
+				require.NoError(t, model.DB.Create(channel).Error)
+				require.NoError(t, channel.AddAbilities(model.DB))
+				t.Cleanup(func() {
+					require.NoError(t, model.DB.Where("channel_id = ?", channel.Id).Delete(&model.Ability{}).Error)
+					require.NoError(t, model.DB.Delete(channel).Error)
+				})
+			}
+			request, err := http.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"hello","stream":true}`))
+			require.NoError(t, err)
+			request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+			request.Header.Set("Content-Type", "application/json")
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+			require.NoError(t, err)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			select {
+			case <-fixture.httpDone:
+			case <-time.After(3 * time.Second):
+				t.Fatal("relay did not finish")
+			}
+			fixture.closeAndWait(t)
+			assert.Equal(t, int32(1), primary.Load())
+			assert.NotContains(t, string(body), "[DONE]")
+			if retry {
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+				assert.Equal(t, int32(1), backup.Load())
+				assert.Contains(t, string(body), "resp_backup")
+				assert.NotContains(t, string(body), "empty_response")
+				assertResponsesWSAccounting(t, fixture, []int{1000})
+			} else {
+				assert.Equal(t, http.StatusBadGateway, resp.StatusCode, string(body))
+				assert.Contains(t, string(body), "empty_response")
+				require.EventuallyWithT(t, func(check *assert.CollectT) {
+					var token model.Token
+					require.NoError(check, model.DB.First(&token, fixture.token.Id).Error)
+					assert.Equal(check, 3000, token.RemainQuota)
+				}, 3*time.Second, 10*time.Millisecond)
+				assertResponsesWSAccounting(t, fixture, nil)
+			}
+			requests, successes := waitPerfCounters(t, 1)
+			assert.Equal(t, int64(1), requests)
+			assert.Equal(t, retry, successes == 1)
 		})
 	}
 }

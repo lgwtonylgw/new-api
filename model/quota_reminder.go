@@ -13,7 +13,45 @@ const quotaReminderMarkTTL = 30 * 24 * time.Hour
 
 // quotaReminderMarks stores low-balance reminder marks by reminder key when
 // Redis is disabled.
-var quotaReminderMarks sync.Map
+var quotaReminderMarks = localReminderStore{marks: make(map[string]time.Time)}
+
+type localReminderStore struct {
+	mu        sync.Mutex
+	marks     map[string]time.Time
+	nextSweep time.Time
+}
+
+// Match Redis expiry even on a quiet instance. Reclaim old subscription
+// periods lazily, at most once an hour, without a goroutine per reminder.
+func (s *localReminderStore) claim(key string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !now.Before(s.nextSweep) {
+		for k, expires := range s.marks {
+			if !now.Before(expires) {
+				delete(s.marks, k)
+			}
+		}
+		s.nextSweep = now.Add(time.Hour)
+	}
+	if now.Before(s.marks[key]) {
+		return false
+	}
+	s.marks[key] = now.Add(quotaReminderMarkTTL)
+	return true
+}
+
+func (s *localReminderStore) clear(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.marks, key)
+}
+
+func (s *localReminderStore) marked(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Now().Before(s.marks[key])
+}
 
 func quotaReminderKey(userId int) string {
 	return fmt.Sprintf("quota_reminded:%d", userId)
@@ -29,15 +67,14 @@ func claimQuotaReminder(key string, below bool) (bool, error) {
 		return false, clearQuotaReminder(key)
 	}
 	if !common.RedisEnabled {
-		_, reminded := quotaReminderMarks.LoadOrStore(key, struct{}{})
-		return !reminded, nil
+		return quotaReminderMarks.claim(key, time.Now()), nil
 	}
 	return common.RDB.SetNX(context.Background(), key, 1, quotaReminderMarkTTL).Result()
 }
 
 func clearQuotaReminder(key string) error {
 	if !common.RedisEnabled {
-		quotaReminderMarks.Delete(key)
+		quotaReminderMarks.clear(key)
 		return nil
 	}
 	return common.RDB.Del(context.Background(), key).Err()
@@ -72,6 +109,11 @@ func GetSettledUserQuota(userId int) (int, error) {
 	if common.RedisEnabled {
 		return GetUserQuota(userId, false)
 	}
+	if !common.BatchUpdateEnabled {
+		return GetUserQuota(userId, true)
+	}
+	walletBatchFlush.RLock()
+	defer walletBatchFlush.RUnlock()
 	quota, err := GetUserQuota(userId, true)
 	if err != nil {
 		return 0, err
@@ -100,7 +142,7 @@ func rearmWalletQuotaReminderIfRecovered(userId int) {
 		return
 	}
 	if !common.RedisEnabled {
-		if _, marked := quotaReminderMarks.Load(quotaReminderKey(userId)); !marked {
+		if !quotaReminderMarks.marked(quotaReminderKey(userId)) {
 			return
 		}
 	} else {

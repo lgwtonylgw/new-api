@@ -465,3 +465,40 @@ func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelAffinityRequiresSuccessfulHTTPStream(t *testing.T) {
+	setting := operation_setting.GetChannelAffinitySetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	setting.Enabled = true
+	setting.SwitchOnSuccess = true
+	key := t.Name()
+	cache := getChannelAffinityCache()
+	require.NoError(t, cache.SetWithTTL(key, 1, time.Minute))
+	t.Cleanup(func() { _, err := cache.DeleteMany([]string{key}); assert.NoError(t, err) })
+	for _, result := range []string{"empty", "failed after ping", "recovered"} {
+		ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{CacheKey: key, TTLSeconds: 60})
+		ctx.Set("channel_id", 2)
+		state := RequestPolicy(ctx)
+		state.BeginAttempt(&model.Channel{Id: 2}, "default")
+		stream := relaycommon.NewStreamStatus()
+		stream.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+		expected := 1
+		switch result {
+		case "empty":
+			stream.MarkNoEvent("", 0)
+			MarkRequestPolicySuccess(ctx, stream)
+		case "failed after ping":
+			RecordRequestPolicyTermination(ctx, types.NewErrorWithStatusCode(errors.New("empty"), types.ErrorCodeEmptyResponse, 502))
+		case "recovered":
+			stream.MarkCompleted()
+			MarkRequestPolicySuccess(ctx, stream)
+			expected = 2
+		}
+		RecordChannelAffinity(ctx, 2)
+		got, found, err := cache.Get(key)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, expected, got, result)
+	}
+}

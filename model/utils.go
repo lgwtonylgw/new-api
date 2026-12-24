@@ -24,6 +24,11 @@ const (
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
 
+// A reminder reading the database plus the pending wallet deltas must not
+// race the handoff from that queue to the database. Producers continue to
+// enqueue during a flush using only the short-lived per-store locks.
+var walletBatchFlush sync.RWMutex
+
 func init() {
 	for range BatchUpdateTypeCount {
 		batchUpdateStores = append(batchUpdateStores, make(map[int]int))
@@ -89,6 +94,8 @@ func batchUpdate() {
 	}
 
 	common.SysLog(common.LogText("batch update started"))
+	walletBatchFlush.Lock()
+	defer walletBatchFlush.Unlock()
 	stores := make([]map[int]int, BatchUpdateTypeCount)
 	for i := range BatchUpdateTypeCount {
 		batchUpdateLocks[i].Lock()

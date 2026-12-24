@@ -730,10 +730,14 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	if channelID <= 0 {
 		return
 	}
-	setting := operation_setting.GetChannelAffinitySetting()
-	if RequestPolicy(c).SessionMode == "off" {
+	// SSE headers can already be HTTP 200 when a stream fails. Preserve
+	// the current binding in that case. WebSocket acceptance may precede
+	// any recorded HTTP outcome and keeps its existing behavior.
+	policy := RequestPolicy(c)
+	if policy.SessionMode == "off" || policy.FinalLogged || (policy.OutcomeRecorded && !policy.Successful) {
 		return
 	}
+	setting := operation_setting.GetChannelAffinitySetting()
 	if setting == nil || !setting.Enabled {
 		return
 	}

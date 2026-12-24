@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Recovered requests": "Успешные повторы",
+    "Upstream attempts": "Попытки вызова",
+    "First data P95": "Первые данные P95",
+    "First data P95 (successful)": "P95 первых данных (успех)",
+    "Fewer than 30 samples": "Менее 30 наблюдений",
+    "No HTTP response": "Нет ответа HTTP",
+    "Performance metrics are disabled": "Сбор метрик производительности отключён",
+    "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.": "Текстовые HTTP-запросы этого экземпляра с момента запуска. Проверки и отмены исключены. Каждая попытка учитывается отдельно.",
+    "Only the latest 32,768 attempts are retained. This window is incomplete.": "Хранятся только последние 32 768 попыток. Данные за период неполны.",
     "Upstream cost {{cost}}": "Стоимость у провайдера {{cost}}",
     "Loss {{amount}}": "Убыток {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "В запросе канала включены инструменты или веб-поиск. Для сравнения стоимости нужен текстовый запрос.",
@@ -813,6 +822,8 @@
     "Available Rewards": "Доступные награды",
     "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.": "Доступные переменные: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, а также пути вида {{current.roles}}.",
     "Average latency": "Средняя задержка",
+    "Average latency (failed)": "Среднее время отказа",
+    "Average latency (successful)": "Среднее время успеха",
     "Average latency, TTFT, and success rate by group": "Средняя задержка, TTFT и доля успешных запросов по группам",
     "Average latency, TTFT, TPS, and success rate": "Средняя задержка, TTFT, TPS и доля успешных запросов",
     "Average RPM": "Среднее число оборотов в минуту",

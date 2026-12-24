@@ -375,6 +375,9 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	})
 	info.StreamStatus.RequireTerminal()
 
+	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		return nil, apiErr
+	}
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {
 			usage = service.ResponseText2Usage(c, responseText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
@@ -411,123 +414,80 @@ func isGeminiDownstreamStop(c *gin.Context, info *relaycommon.RelayInfo) bool {
 func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	id := helper.GetResponseID(c)
 	createAt := common.GetTimestamp()
+	state := relayconvert.NewGeminiToChatStreamState(id, createAt)
 	finishReason := constant.FinishReasonStop
-	sawToolCall := false
-	finishEmitted := false
-	toolCallIndexByChoice := make(map[int]map[string]int)
-	nextToolCallIndexByChoice := make(map[int]int)
-
-	usage, err := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
-		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
-
-		response.Id = id
-		response.Created = createAt
-		response.Model = info.UpstreamModelName
-
-		hasUpstreamFinish := isStop
-		upstreamNonStopReason := ""
-		hasDelta := false
-		for choiceIdx := range response.Choices {
-			choice := &response.Choices[choiceIdx]
-			if choice.FinishReason != nil && *choice.FinishReason != "" {
-				hasUpstreamFinish = true
-				if upstreamNonStopReason == "" {
-					upstreamNonStopReason = *choice.FinishReason
-				}
-				choice.FinishReason = nil
-			}
-			choiceKey := choice.Index
-			if len(choice.Delta.ToolCalls) > 0 {
-				sawToolCall = true
-			}
-			for toolIdx := range choice.Delta.ToolCalls {
-				tool := &choice.Delta.ToolCalls[toolIdx]
-				if tool.ID == "" {
-					continue
-				}
-				m := toolCallIndexByChoice[choiceKey]
-				if m == nil {
-					m = make(map[string]int)
-					toolCallIndexByChoice[choiceKey] = m
-				}
-				if idx, ok := m[tool.ID]; ok {
-					tool.SetIndex(idx)
-					continue
-				}
-				idx := nextToolCallIndexByChoice[choiceKey]
-				nextToolCallIndexByChoice[choiceKey] = idx + 1
-				m[tool.ID] = idx
-				tool.SetIndex(idx)
-			}
-			if choice.Delta.GetContentString() != "" ||
-				choice.Delta.GetReasoningContent() != "" ||
-				len(choice.Delta.ToolCalls) > 0 ||
-				len(choice.Delta.Annotations) > 0 {
-				hasDelta = true
-			}
+	var convertErr error
+	usage, err := geminiStreamHandler(c, info, resp, func(_ string, frame *dto.GeminiChatResponse) bool {
+		var frameUsage *dto.Usage
+		if meta := frame.GetUsageMetadata(); dto.HasGeminiUsageMetadataTokens(meta) {
+			frameUsage = relayconvert.UsageFromGeminiMetadata(meta, 0)
 		}
-
-		if upstreamNonStopReason != "" {
-			finishReason = upstreamNonStopReason
-		} else if sawToolCall && finishReason == constant.FinishReasonStop {
-			finishReason = constant.FinishReasonToolCalls
+		var chunks []*dto.ChatCompletionsStreamResponse
+		chunks, convertErr = state.ConvertChunk(frame, info.UpstreamModelName, frameUsage)
+		if convertErr != nil {
+			return false
 		}
-
-		logger.LogDebug(c, "info.SendResponseCount = %d", info.SendResponseCount)
-		if info.SendResponseCount == 0 && (hasDelta || hasUpstreamFinish) {
-			// send first response
-			emptyResponse := helper.GenerateStartEmptyResponse(id, createAt, info.UpstreamModelName, nil)
-			// Claude message_start is emitted from this first OpenAI chunk.
-			// Carry upstream usage when the current Gemini frame provided it.
-			emptyResponse.Usage = response.Usage
-			if response.IsToolCall() {
-				if len(emptyResponse.Choices) > 0 && len(response.Choices) > 0 {
-					toolCalls := response.Choices[0].Delta.ToolCalls
-					copiedToolCalls := make([]dto.ToolCallResponse, len(toolCalls))
-					for idx := range toolCalls {
-						copiedToolCalls[idx] = toolCalls[idx]
-						copiedToolCalls[idx].Function.Arguments = ""
+		for _, chunk := range chunks {
+			// Usage-only frames are settled and emitted at the end.
+			if len(chunk.Choices) == 0 {
+				continue
+			}
+			terminal := chunk.Choices[0].FinishReason != nil
+			if info.SendResponseCount == 0 {
+				start := helper.GenerateStartEmptyResponse(id, createAt, info.UpstreamModelName, nil)
+				start.Usage = frameUsage
+				start.Choices[0].Index = chunk.Choices[0].Index
+				// Split a single tool start from its arguments. Multi-choice chunks
+				// retain their own call IDs, names and indexes.
+				if len(chunk.Choices) == 1 && chunk.IsToolCall() {
+					calls := slices.Clone(chunk.Choices[0].Delta.ToolCalls)
+					for i := range calls {
+						calls[i].Function.Arguments = ""
 					}
-					emptyResponse.Choices[0].Delta.ToolCalls = copiedToolCalls
+					start.Choices[0].Delta.ToolCalls = calls
+					chunk.ClearToolCalls()
 				}
-				err := handleStream(c, info, emptyResponse)
-				if err != nil {
-					logger.LogError(c, err.Error())
-				}
-				response.ClearToolCalls()
-			} else {
-				err := handleStream(c, info, emptyResponse)
-				if err != nil {
-					logger.LogError(c, err.Error())
+				if e := handleStream(c, info, start); e != nil {
+					logger.LogError(c, e.Error())
 				}
 			}
-		}
-
-		if hasDelta && !finishEmitted {
-			err := handleStream(c, info, response)
-			if err != nil {
-				logger.LogError(c, err.Error())
+			if terminal {
+				if info.RelayFormat == types.RelayFormatClaude {
+					finishReason = *chunk.Choices[0].FinishReason
+					continue // Claude needs the settled usage on its final message.
+				}
+				chunk.Usage = nil
 			}
-		}
-		if hasUpstreamFinish && !finishEmitted {
-			if info.RelayFormat != types.RelayFormatClaude {
-				_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
-				finishEmitted = true
+			if e := handleStream(c, info, chunk); e != nil {
+				logger.LogError(c, e.Error())
 			}
 		}
 		return true
 	})
-
+	if convertErr != nil {
+		return usage, types.NewOpenAIError(convertErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+	}
 	if err != nil {
 		return usage, err
 	}
-
-	if c.Request.Context().Err() != nil {
+	if isGeminiDownstreamStop(c, info) {
 		return usage, nil
 	}
-
-	if info.RelayFormat != types.RelayFormatClaude && info.SendResponseCount > 0 && !finishEmitted && !isGeminiDownstreamStop(c, info) {
-		_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
+	remaining, finalErr := state.Finalize(info.UpstreamModelName)
+	if finalErr != nil {
+		return usage, types.NewOpenAIError(finalErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError, types.ErrOptionWithSkipRetry())
+	}
+	if info.SendResponseCount > 0 {
+		for _, chunk := range remaining {
+			if info.RelayFormat == types.RelayFormatClaude {
+				finishReason = *chunk.Choices[0].FinishReason
+				continue
+			}
+			chunk.Usage = nil
+			if e := handleStream(c, info, chunk); e != nil {
+				logger.LogError(c, e.Error())
+			}
+		}
 	}
 	response := helper.GenerateFinalUsageResponse(id, createAt, info.UpstreamModelName, *usage)
 	if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil && !info.ClaudeConvertInfo.Done {

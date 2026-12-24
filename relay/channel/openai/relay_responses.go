@@ -92,11 +92,16 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
-		if c.Request.Context().Err() == nil {
-			if err := helper.ResponseChunkData(c, streamResponse, data); err != nil && c.Request.Context().Err() == nil {
+		// Keep observing billing events after disconnect, but only a terminal
+		// frame actually flushed to the client may override cancellation.
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+			if c.Request.Context().Err() == nil {
 				sr.Stop(err)
-				return
 			}
+			return
 		}
 		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
 			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {

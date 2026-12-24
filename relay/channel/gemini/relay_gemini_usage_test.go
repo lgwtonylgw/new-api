@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -752,5 +753,62 @@ func TestGeminiHandlersCountGroundingQueries(t *testing.T) {
 			}
 			assert.Equal(t, tt.want, counts)
 		})
+	}
+}
+
+func TestGeminiHTTPStreamDeliversEachCandidateOnce(t *testing.T) {
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini"}}
+	body := "data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"first\"}]},\"finishReason\":\"STOP\"},{\"index\":1,\"content\":{\"parts\":[{\"text\":\"second\"}]}}]}\n\n" +
+		"data: {\"candidates\":[{\"index\":1,\"content\":{\"parts\":[{\"text\":\" extra\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n"
+	_, err := GeminiChatStreamHandler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader(body))})
+	require.Nil(t, err)
+	output := map[int]string{}
+	stops := map[int][]string{}
+	for line := range strings.SplitSeq(w.Body.String(), "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok || data == "[DONE]" {
+			continue
+		}
+		var chunk dto.ChatCompletionsStreamResponse
+		require.NoError(t, common.UnmarshalJsonStr(data, &chunk))
+		for _, choice := range chunk.Choices {
+			output[choice.Index] += choice.Delta.GetContentString()
+			if choice.FinishReason != nil {
+				stops[choice.Index] = append(stops[choice.Index], *choice.FinishReason)
+			}
+		}
+	}
+	assert.Equal(t, map[int]string{0: "first", 1: "second extra"}, output)
+	assert.Equal(t, map[int][]string{0: {"stop"}, 1: {"length"}}, stops)
+	assert.Equal(t, 1, strings.Count(w.Body.String(), "[DONE]"))
+}
+
+func TestEmptyGeminiStreamCanRetryBeforeConversion(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		info := &relaycommon.RelayInfo{RelayFormat: format, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gemini"}}
+		info.ChannelSetting.NoChargeEmptyFailure = true
+		handler := GeminiChatStreamHandler
+		if format == types.RelayFormatOpenAIResponses {
+			handler = GeminiResponsesStreamHandler
+		}
+		usage, err := handler(c, info, &http.Response{Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n"))})
+		require.NotNil(t, err)
+		assert.Equal(t, types.ErrorCodeEmptyResponse, err.GetErrorCode())
+		assert.False(t, types.IsSkipRetryError(err))
+		assert.Nil(t, usage)
+		assert.False(t, c.Writer.Written())
 	}
 }

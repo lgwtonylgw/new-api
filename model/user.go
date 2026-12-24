@@ -621,7 +621,7 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
-	rearmWalletQuotaReminderIfRecovered(user.Id)
+	syncCreditUserQuotaCache(user.Id, quota, "affiliate transfer")
 	return nil
 }
 

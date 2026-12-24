@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Recovered requests": "重試挽回",
+    "Upstream attempts": "上游嘗試次數",
+    "First data P95": "首個資料幀 P95",
+    "First data P95 (successful)": "成功首幀 P95",
+    "Fewer than 30 samples": "樣本不足 30 次",
+    "No HTTP response": "無 HTTP 回應",
+    "Performance metrics are disabled": "效能統計已關閉",
+    "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.": "僅統計本執行個體啟動後的文字 HTTP 呼叫，不含探測和使用者取消。每次重試分別計數。",
+    "Only the latest 32,768 attempts are retained. This window is incomplete.": "僅保留最近 32,768 次有效嘗試，此時段的資料不完整。",
     "Upstream cost {{cost}}": "上游成本 {{cost}}",
     "Loss {{amount}}": "虧損 {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "該渠道的請求啟用了工具或網路搜尋。成本比較僅支援純文字請求。",
@@ -813,6 +822,8 @@
     "Available Rewards": "可用獎勵",
     "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.": "可用變數：{{provider}}、{{field}}、{{op}}、{{required}}、{{current}}，以及 {{current.roles}} 等路徑變數。",
     "Average latency": "平均延遲",
+    "Average latency (failed)": "失敗平均耗時",
+    "Average latency (successful)": "成功平均耗時",
     "Average latency, TTFT, and success rate by group": "各分組的平均延遲、首 Token 延遲和成功率",
     "Average latency, TTFT, TPS, and success rate": "平均延遲、TTFT、TPS 和成功率",
     "Average RPM": "平均 RPM",

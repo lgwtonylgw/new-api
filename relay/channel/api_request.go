@@ -486,7 +486,11 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
+	info.AttemptTiming = common.AttemptTiming{Started: time.Now()}
 	resp, err := relayClient.Do(req)
+	if resp != nil {
+		info.AttemptTiming.Status = resp.StatusCode
+	}
 	if err != nil {
 		logger.LogError(c, common2.LogText("do request failed: %s", err.Error()))
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))

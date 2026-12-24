@@ -70,6 +70,7 @@ import type { ChannelSortBy } from '../types'
 import { ChannelSortControl } from './channel-priority-controls'
 import { useChannels } from './channels-provider'
 import { ChannelCostComparisonDialog } from './dialogs/channel-cost-comparison-dialog'
+import { ChannelHealthDialog } from './dialogs/channel-health-dialog'
 
 const route = getRouteApi('/_authenticated/channels/')
 
@@ -87,6 +88,7 @@ export function ChannelsPrimaryButtons() {
     batchMode,
     setBatchMode,
     setPriorityActionContainer,
+    sensitiveVisible,
     upstream,
   } = useChannels()
   const queryClient = useQueryClient()
@@ -95,6 +97,11 @@ export function ChannelsPrimaryButtons() {
   const [showConsistencyDialog, setShowConsistencyDialog] = useState(false)
   const [isRepairingConsistency, setIsRepairingConsistency] = useState(false)
   const currentUser = useAuthStore((s) => s.auth.user)
+  const canRead = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.READ
+  )
   const canOperate = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
@@ -166,6 +173,8 @@ export function ChannelsPrimaryButtons() {
             })
           }}
         />
+
+        {canRead && <ChannelHealthDialog sensitiveVisible={sensitiveVisible} />}
 
         {/* Create Channel */}
         <Tooltip>

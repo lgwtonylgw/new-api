@@ -388,6 +388,10 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		}
 	})
 	info.StreamStatus.RequireTerminal()
+
+	if apiErr := helper.WaiveEmptyStreamFailure(c, info); apiErr != nil {
+		return nil, apiErr
+	}
 	return stream.Finish(c, info, err)
 }
 

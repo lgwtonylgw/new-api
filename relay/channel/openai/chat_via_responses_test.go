@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -333,4 +334,47 @@ func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {
 		require.NotEqualf(t, -1, idx, "missing %q after byte offset %d", part, offset)
 		offset += idx + len(part)
 	}
+}
+
+func TestEmptyUpstreamBeforeStreamFinalization(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	old := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	for _, tc := range []struct {
+		name   string
+		format types.RelayFormat
+		handle func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+	}{
+		{"chat", types.RelayFormatOpenAI, OaiStreamHandler},
+		{"chat via responses", types.RelayFormatOpenAI, OaiResponsesToChatStreamHandler},
+		{"claude via responses", types.RelayFormatClaude, OaiResponsesToChatStreamHandler},
+		{"responses via chat", types.RelayFormatOpenAIResponses, OaiChatToResponsesStreamHandler},
+		{"buffered via responses", types.RelayFormatOpenAI, OaiResponsesToChatBufferedStreamHandler},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, body := range []string{"", "data: [DONE]\n\n"} {
+				c, w, resp, info := newResponsesChatTestContext(t, body, tc.name != "buffered via responses")
+				info.ChannelSetting.NoChargeEmptyFailure = true
+				info.RelayFormat = tc.format
+				info.SetEstimatePromptTokens(123)
+				usage, apiErr := tc.handle(c, info, resp)
+				require.NotNil(t, apiErr)
+				assert.Equal(t, types.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+				assert.False(t, types.IsSkipRetryError(apiErr))
+				assert.Nil(t, usage)
+				assert.Empty(t, w.Body.String())
+				assert.False(t, c.Writer.Written())
+			}
+		})
+	}
+	c, _, resp, info := newResponsesChatTestContext(t, "data: [DONE]\n\n", true)
+	info.SetEstimatePromptTokens(123)
+	usage, apiErr := OaiResponsesToChatStreamHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 123, usage.PromptTokens)
+	assert.True(t, info.StreamStatus.EndedWithoutEvent())
+	service.MarkRequestPolicySuccess(c, info.StreamStatus)
+	assert.False(t, service.RequestPolicy(c).Successful)
 }

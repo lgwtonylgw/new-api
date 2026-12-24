@@ -324,3 +324,35 @@ func TestGeminiToChatStreamGroundingArrivingLaterMatchesVerbatimText(t *testing.
 		{start: 5, end: 6, text: "晴"},
 	}, citations)
 }
+
+func TestIndependentGeminiCandidateTerminals(t *testing.T) {
+	state := NewGeminiToChatStreamState("id", 1)
+	first, err := state.ConvertChunk(&dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{
+		{Index: 0, FinishReason: kitutil.GetPointer("STOP")},
+		{Index: 1, Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{Text: "second"}}}},
+		{Index: 2, Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{Text: "third"}}}},
+	}}, "gemini", nil)
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.Len(t, first[1].Choices, 1)
+	assert.Equal(t, 0, first[1].Choices[0].Index)
+	next, err := state.ConvertChunk(&dto.GeminiChatResponse{Candidates: []dto.GeminiChatCandidate{
+		{Index: 0, Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{Text: "duplicate"}}}},
+		{Index: 1, Content: dto.GeminiChatContent{Parts: []dto.GeminiPart{{Text: " extra"}}}, FinishReason: kitutil.GetPointer("MAX_TOKENS")},
+	}}, "gemini", nil)
+	require.NoError(t, err)
+	require.Len(t, next, 2)
+	require.Len(t, next[0].Choices, 1)
+	assert.Equal(t, " extra", next[0].Choices[0].Delta.GetContentString())
+	require.Len(t, next[1].Choices, 1)
+	assert.Equal(t, 1, next[1].Choices[0].Index)
+	assert.Equal(t, kitutil.GetPointer("length"), next[1].Choices[0].FinishReason)
+	last, err := state.Finalize("gemini")
+	require.NoError(t, err)
+	require.Len(t, last, 1)
+	require.Len(t, last[0].Choices, 1)
+	assert.Equal(t, 2, last[0].Choices[0].Index)
+	last, err = state.Finalize("gemini")
+	require.NoError(t, err)
+	assert.Empty(t, last)
+}

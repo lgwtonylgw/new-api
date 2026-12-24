@@ -141,6 +141,12 @@ func ResponseGeminiChat2OpenAI(id string, created int64, response *dto.GeminiCha
 	return geminichat.ResponseGeminiChat2OpenAI(id, created, response)
 }
 
+// NewGeminiToChatStreamState shares candidate ordering, tool indices and
+// terminal events between the HTTP adaptor and multi-step conversions.
+func NewGeminiToChatStreamState(id string, created int64) *geminichat.GeminiToChatStreamState {
+	return geminichat.NewGeminiToChatStreamState(id, created)
+}
+
 func StreamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*dto.ChatCompletionsStreamResponse, bool) {
 	return geminichat.StreamResponseGeminiChat2OpenAI(geminiResponse)
 }

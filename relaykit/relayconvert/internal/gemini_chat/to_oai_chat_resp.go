@@ -308,11 +308,10 @@ func streamResponseGeminiChat2OpenAI(geminiResponse *dto.GeminiChatResponse) (*d
 }
 
 type GeminiToChatStreamState struct {
-	id            string
-	created       int64
-	sawToolCall   bool
-	finishEmitted bool
-	latestUsage   *dto.Usage
+	id          string
+	created     int64
+	candidates  map[int]*geminiCandidateState
+	latestUsage *dto.Usage
 	// Gemini generateContent streams complete function calls. Keep their
 	// occurrence indexes monotonic because chunk-local indexes restart at zero.
 	nextToolIndexByCandidate map[int64]int
@@ -320,6 +319,11 @@ type GeminiToChatStreamState struct {
 	partialToolByCandidate   map[int64]*geminiPartialToolCall
 	groundingByCandidate     map[int64]*geminiGroundingStreamCandidate
 	sentGroundingAnnotations map[string]struct{}
+}
+
+type geminiCandidateState struct {
+	sawToolCall bool
+	finished    bool
 }
 
 type geminiPartialToolCall struct {
@@ -379,7 +383,7 @@ func (s *GeminiToChatStreamState) ConvertChunk(geminiResponse *dto.GeminiChatRes
 	if err != nil {
 		return nil, err
 	}
-	response, isStop, contentParts := streamResponseGeminiChat2OpenAI(geminiResponse)
+	response, _, contentParts := streamResponseGeminiChat2OpenAI(geminiResponse)
 	if response == nil {
 		return nil, nil
 	}
@@ -387,22 +391,34 @@ func (s *GeminiToChatStreamState) ConvertChunk(geminiResponse *dto.GeminiChatRes
 	response.Created = s.created
 	response.Model = model
 	response.Usage = usage
-	nonStopFinishReason := ""
-	hasPayload := len(response.Choices) == 0 && usage != nil
+	if s.candidates == nil {
+		s.candidates = make(map[int]*geminiCandidateState)
+	}
+	var terminals []dto.ChatCompletionsStreamResponseChoice
+	usageOnly := len(response.Choices) == 0 && usage != nil
+	payload := response.Choices[:0]
 	for index := range geminiResponse.Candidates {
 		if index >= len(response.Choices) {
 			break
 		}
 		candidate := &geminiResponse.Candidates[index]
 		choice := &response.Choices[index]
-		if choice.FinishReason != nil && *choice.FinishReason != "" {
-			if nonStopFinishReason == "" {
-				nonStopFinishReason = *choice.FinishReason
-			}
-			choice.FinishReason = nil
+		status := s.candidates[choice.Index]
+		if status == nil {
+			status = &geminiCandidateState{}
+			s.candidates[choice.Index] = status
+		}
+		if status.finished {
+			continue
 		}
 		if len(choice.Delta.ToolCalls) > 0 {
-			s.sawToolCall = true
+			status.sawToolCall = true
+		}
+		// STOP is removed by the stateless converter. Read it on the original
+		// candidate, since several candidates can finish in different frames.
+		if choice.FinishReason != nil || candidate.FinishReason != nil && *candidate.FinishReason == "STOP" {
+			terminals = append(terminals, status.finish(choice.Index, choice.FinishReason))
+			choice.FinishReason = nil
 		}
 		for toolIndex := range choice.Delta.ToolCalls {
 			callID := strings.TrimSpace(choice.Delta.ToolCalls[toolIndex].ID)
@@ -436,7 +452,7 @@ func (s *GeminiToChatStreamState) ConvertChunk(geminiResponse *dto.GeminiChatRes
 			choice.Delta.GetReasoningContent() != "" ||
 			len(choice.Delta.ToolCalls) > 0 ||
 			len(choice.Delta.Annotations) > 0 {
-			hasPayload = true
+			payload = append(payload, *choice)
 		}
 	}
 
@@ -445,11 +461,12 @@ func (s *GeminiToChatStreamState) ConvertChunk(geminiResponse *dto.GeminiChatRes
 	}
 
 	responses := make([]*dto.ChatCompletionsStreamResponse, 0, 2)
-	if hasPayload && (!s.finishEmitted || len(response.Choices) == 0) {
+	response.Choices = payload
+	if len(payload) > 0 || usageOnly {
 		responses = append(responses, response)
 	}
-	if (isStop || nonStopFinishReason != "") && !s.finishEmitted {
-		responses = append(responses, s.terminalChunk(model, nonStopFinishReason))
+	if len(terminals) > 0 {
+		responses = append(responses, s.terminalChunk(model, terminals))
 	}
 	return responses, nil
 }
@@ -470,10 +487,24 @@ func (s *GeminiToChatStreamState) Finalize(model string) ([]*dto.ChatCompletions
 		partial := s.partialToolByCandidate[candidateIndex]
 		return nil, fmt.Errorf("Gemini stream ended with an incomplete function call for candidate %d (id %q, name %q)", candidateIndex, partial.id, partial.name)
 	}
-	if s.finishEmitted {
+	if len(s.candidates) == 0 {
+		s.candidates = map[int]*geminiCandidateState{0: {}}
+	}
+	var unfinished []int
+	for index, status := range s.candidates {
+		if !status.finished {
+			unfinished = append(unfinished, index)
+		}
+	}
+	if len(unfinished) == 0 {
 		return nil, nil
 	}
-	return []*dto.ChatCompletionsStreamResponse{s.terminalChunk(model, "")}, nil
+	sort.Ints(unfinished)
+	choices := make([]dto.ChatCompletionsStreamResponseChoice, 0, len(unfinished))
+	for _, index := range unfinished {
+		choices = append(choices, s.candidates[index].finish(index, nil))
+	}
+	return []*dto.ChatCompletionsStreamResponse{s.terminalChunk(model, choices)}, nil
 }
 
 func (s *GeminiToChatStreamState) Usage() *dto.Usage {
@@ -711,27 +742,20 @@ func setGeminiPartialArgValue(current any, path []geminiPartialArgPathSegment, v
 	return object, nil
 }
 
-func (s *GeminiToChatStreamState) terminalChunk(model string, finishReason string) *dto.ChatCompletionsStreamResponse {
-	if finishReason == "" {
-		finishReason = types.FinishReasonStop
-		if s.sawToolCall {
-			finishReason = types.FinishReasonToolCalls
+func (candidate *geminiCandidateState) finish(index int, reason *string) dto.ChatCompletionsStreamResponseChoice {
+	candidate.finished = true
+	if reason == nil {
+		value := types.FinishReasonStop
+		if candidate.sawToolCall {
+			value = types.FinishReasonToolCalls
 		}
+		reason = &value
 	}
-	s.finishEmitted = true
-	return &dto.ChatCompletionsStreamResponse{
-		Id:      s.id,
-		Object:  "chat.completion.chunk",
-		Created: s.created,
-		Model:   model,
-		Choices: []dto.ChatCompletionsStreamResponseChoice{
-			{
-				Delta:        dto.ChatCompletionsStreamResponseChoiceDelta{},
-				FinishReason: &finishReason,
-			},
-		},
-		Usage: s.latestUsage,
-	}
+	return dto.ChatCompletionsStreamResponseChoice{Index: index, FinishReason: reason}
+}
+
+func (s *GeminiToChatStreamState) terminalChunk(model string, choices []dto.ChatCompletionsStreamResponseChoice) *dto.ChatCompletionsStreamResponse {
+	return &dto.ChatCompletionsStreamResponse{Id: s.id, Object: "chat.completion.chunk", Created: s.created, Model: model, Choices: choices, Usage: s.latestUsage}
 }
 
 func geminiResponseToolCall(item *dto.GeminiPart) *dto.ToolCallResponse {

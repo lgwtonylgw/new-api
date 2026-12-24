@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Recovered requests": "Recovered requests",
+    "Upstream attempts": "Upstream attempts",
+    "First data P95": "First data P95",
+    "First data P95 (successful)": "First data P95 (successful)",
+    "Fewer than 30 samples": "Fewer than 30 samples",
+    "No HTTP response": "No HTTP response",
+    "Performance metrics are disabled": "Performance metrics are disabled",
+    "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.": "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.",
+    "Only the latest 32,768 attempts are retained. This window is incomplete.": "Only the latest 32,768 attempts are retained. This window is incomplete.",
     "Upstream cost {{cost}}": "Upstream cost {{cost}}",
     "Loss {{amount}}": "Loss {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "The channel request enables tools or web search. Cost comparison requires a text-only request.",
@@ -918,6 +927,8 @@
     "Available Rewards": "Available Rewards",
     "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.": "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.",
     "Average latency": "Average latency",
+    "Average latency (failed)": "Average latency (failed)",
+    "Average latency (successful)": "Average latency (successful)",
     "Average latency, TTFT, and success rate by group": "Average latency, TTFT, and success rate by group",
     "Average latency, TTFT, TPS, and success rate": "Average latency, TTFT, TPS, and success rate",
     "Average RPM": "Average RPM",

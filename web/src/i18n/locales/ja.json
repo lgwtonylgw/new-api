@@ -1,5 +1,14 @@
 {
   "translation": {
+    "Recovered requests": "再試行で成功",
+    "Upstream attempts": "上流への試行回数",
+    "First data P95": "最初のデータ P95",
+    "First data P95 (successful)": "成功時の初回データ P95",
+    "Fewer than 30 samples": "サンプル数が30件未満",
+    "No HTTP response": "HTTP 応答なし",
+    "Performance metrics are disabled": "パフォーマンス統計は無効です",
+    "Text HTTP attempts on this instance since startup. Excludes probes and cancellations. Each retry counts separately.": "このインスタンスの起動後のテキスト HTTP 呼び出しを集計します。監視とキャンセルを除き、再試行は個別に数えます。",
+    "Only the latest 32,768 attempts are retained. This window is incomplete.": "直近32,768件のみを保持するため、選択した期間のデータに欠落があります。",
     "Upstream cost {{cost}}": "上流コスト {{cost}}",
     "Loss {{amount}}": "損失 {{amount}}",
     "The channel request enables tools or web search. Cost comparison requires a text-only request.": "このチャネルのリクエストではツールまたはウェブ検索が有効です。コスト比較にはテキストのみのリクエストが必要です。",
@@ -813,6 +822,8 @@
     "Available Rewards": "利用可能な報酬",
     "Available variables: {{provider}}, {{field}}, {{op}}, {{required}}, {{current}}, and paths such as {{current.roles}}.": "使用可能な変数：{{provider}}、{{field}}、{{op}}、{{required}}、{{current}}、および {{current.roles}} のようなパス。",
     "Average latency": "平均レイテンシ",
+    "Average latency (failed)": "失敗時の平均応答時間",
+    "Average latency (successful)": "成功時の平均応答時間",
     "Average latency, TTFT, and success rate by group": "グループ別の平均レイテンシ、TTFT、成功率",
     "Average latency, TTFT, TPS, and success rate": "平均レイテンシ、TTFT、TPS、成功率",
     "Average RPM": "平均RPM",

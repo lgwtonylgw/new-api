@@ -46,6 +46,44 @@ import type {
   TagOperationParams,
 } from './types'
 
+export type ChannelHealthRow = {
+  channel_id: number
+  channel_name: string
+  group: string
+  model: string
+  upstream_model: string
+  protocol: string
+  stream: boolean
+  attempts: number
+  failures: number
+  recovered: number
+  average_ms: number
+  success_average_ms: number | null
+  failure_average_ms: number | null
+  first_data_p95_ms: number | null
+  first_data_count: number
+  last_seen: number
+  last_status: number
+  last_failed: boolean
+}
+
+export async function getChannelHealth(minutes: number, signal?: AbortSignal) {
+  const response = await api.get<{
+    success: boolean
+    data: {
+      as_of: number
+      truncated: boolean
+      enabled: boolean
+      rows: ChannelHealthRow[]
+    }
+  }>('/api/channel/health', {
+    ...channelActionConfig(),
+    signal,
+    params: { minutes },
+  })
+  return requireServerSuccess(response.data).data
+}
+
 export async function getChannelCostComparison(
   taskId?: string,
   signal?: AbortSignal
