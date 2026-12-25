@@ -87,6 +87,8 @@ type AttemptTiming struct {
 	UpstreamModel string
 	Started       time.Time
 	FirstData     time.Time
+	FirstOutput   time.Time
+	SettledUSD    *float64
 	Status        int
 }
 
@@ -193,7 +195,7 @@ type RelayInfo struct {
 	TieredBillingSnapshot *billingexpr.BillingSnapshot
 	BillingRequestInput   *billingexpr.RequestInput
 	UpstreamCredits       *float64
-	UpstreamCostUSD       *float64 // Reported request cost, for admin log display only.
+	UpstreamCostUSD       *float64 // Reported cost for diagnostics and routing, never for billing.
 	BillingImageCount     *int
 	// ImageRequestCount is the effective quantity sent on the current attempt;
 	// ImageQuotaBeforeGroup is the frozen legacy estimate before request ratios.

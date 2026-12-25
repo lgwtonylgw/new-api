@@ -124,12 +124,30 @@ func GetChannel(
 	retry int,
 	filters []dto.ChannelFilter,
 ) (*Channel, error) {
+	return selectDatabaseChannel(group, model, retry, filters, nil)
+}
+
+func selectDatabaseChannel(group, model string, retry int, filters []dto.ChannelFilter, rank RouteRanker) (*Channel, error) {
 	var abilities []Ability
 	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
 	if err != nil {
 		return nil, err
 	}
 	abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	if rank != nil && len(abilities) > 0 {
+		candidates := make([]RouteCandidate, 0, len(abilities))
+		for _, a := range abilities {
+			candidate := RouteCandidate{ID: a.ChannelId}
+			if a.Priority != nil {
+				candidate.Priority = *a.Priority
+			}
+			candidates = append(candidates, candidate)
+		}
+		if keep := rank(candidates); keep != nil {
+			abilities = lo.Filter(abilities, func(a Ability, _ int) bool { return keep[a.ChannelId] })
+			retry = 0
+		}
+	}
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)
 		seen := make(map[int64]bool)
@@ -173,6 +191,9 @@ func GetChannel(
 		return nil, nil
 	}
 	err = DB.First(&channel, "id = ?", channel.Id).Error
+	if rank != nil && err == nil && channel.Status != common.ChannelStatusEnabled {
+		return nil, nil
+	}
 	return &channel, err
 }
 

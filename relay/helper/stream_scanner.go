@@ -343,6 +343,9 @@ func streamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				continue
 			}
 			if data != "[DONE]" {
+				if !info.AttemptTiming.Started.IsZero() && info.AttemptTiming.FirstOutput.IsZero() && hasModelOutput(data) {
+					info.AttemptTiming.FirstOutput = time.Now()
+				}
 				info.SetFirstResponseTime()
 				info.ReceivedResponseCount++
 

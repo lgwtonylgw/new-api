@@ -216,7 +216,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayHandler(c, relayInfo)
 		}
 
-		perfmetrics.RecordChannelAttempt(c.Request.Context(), relayInfo, channel.Name, newAPIError)
+		notices := perfmetrics.RecordChannelAttempt(c.Request.Context(), relayInfo, channel.Name, newAPIError, service.ModelPoolTrial(c))
+		service.NotifyModelPoolAttempt(c, notices)
 		if newAPIError == nil {
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil

@@ -47,6 +47,17 @@ import type {
 } from './types'
 
 export type ChannelHealthRow = {
+  first_output_p95_ms?: number | null
+  first_output_count?: number
+  routing_active?: boolean
+  circuit?: 'ready' | 'open' | 'recovering' | 'stale' | 'learning'
+  settled?: number
+  matched?: number
+  charged_usd?: number
+  matched_usd?: number
+  cost_usd?: number
+  profit_usd?: number | null
+  margin?: number | null
   channel_id: number
   channel_name: string
   group: string

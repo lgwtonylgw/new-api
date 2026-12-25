@@ -110,6 +110,10 @@ func GetOptions(c *gin.Context) {
 			continue
 		}
 		value := common.Interface2String(v)
+		if k == "performance_setting.pool_alerts" {
+			encoded, _ := common.Marshal(performance_setting.GetPerformanceSettingSnapshot().PoolAlerts)
+			value = string(encoded)
+		}
 		if k == "PayMethods" {
 			value = operation_setting.PayMethods2JsonString()
 		}
@@ -166,18 +170,19 @@ type OptionUpdateRequest struct {
 }
 
 type PerformanceOptionsUpdateRequest struct {
-	DiskCacheEnabled        bool   `json:"disk_cache_enabled"`
-	DiskCacheThresholdMB    int    `json:"disk_cache_threshold_mb"`
-	DiskCacheMaxSizeMB      int    `json:"disk_cache_max_size_mb"`
-	DiskCachePath           string `json:"disk_cache_path"`
-	MonitorEnabled          bool   `json:"monitor_enabled"`
-	MonitorCPUThreshold     int    `json:"monitor_cpu_threshold"`
-	MonitorMemoryThreshold  int    `json:"monitor_memory_threshold"`
-	MonitorDiskThreshold    int    `json:"monitor_disk_threshold"`
-	MonitorAlertEnabled     bool   `json:"monitor_alert_enabled"`
-	ChannelAlertEnabled     *bool  `json:"channel_alert_enabled"`
-	MonitorTelegramBotToken string `json:"monitor_telegram_bot_token"`
-	MonitorTelegramChatID   string `json:"monitor_telegram_chat_id"`
+	DiskCacheEnabled        bool                                   `json:"disk_cache_enabled"`
+	DiskCacheThresholdMB    int                                    `json:"disk_cache_threshold_mb"`
+	DiskCacheMaxSizeMB      int                                    `json:"disk_cache_max_size_mb"`
+	DiskCachePath           string                                 `json:"disk_cache_path"`
+	MonitorEnabled          bool                                   `json:"monitor_enabled"`
+	MonitorCPUThreshold     int                                    `json:"monitor_cpu_threshold"`
+	MonitorMemoryThreshold  int                                    `json:"monitor_memory_threshold"`
+	MonitorDiskThreshold    int                                    `json:"monitor_disk_threshold"`
+	MonitorAlertEnabled     bool                                   `json:"monitor_alert_enabled"`
+	ChannelAlertEnabled     *bool                                  `json:"channel_alert_enabled"`
+	PoolAlerts              *performance_setting.PoolAlertSettings `json:"pool_alerts"`
+	MonitorTelegramBotToken string                                 `json:"monitor_telegram_bot_token"`
+	MonitorTelegramChatID   string                                 `json:"monitor_telegram_chat_id"`
 }
 
 func UpdatePerformanceOptions(c *gin.Context) {
@@ -198,11 +203,21 @@ func UpdatePerformanceOptions(c *gin.Context) {
 	}
 	request.MonitorTelegramBotToken = strings.TrimSpace(request.MonitorTelegramBotToken)
 	request.MonitorTelegramChatID = strings.TrimSpace(request.MonitorTelegramChatID)
-	channelAlerts := performance_setting.GetPerformanceSettingSnapshot().ChannelAlertEnabled
+	current := performance_setting.GetPerformanceSettingSnapshot()
+	channelAlerts := current.ChannelAlertEnabled
 	if request.ChannelAlertEnabled != nil {
 		channelAlerts = *request.ChannelAlertEnabled
 	}
-	if err := service.ValidateSystemMetricAlertSettings(request.MonitorAlertEnabled || channelAlerts, request.MonitorTelegramBotToken, request.MonitorTelegramChatID); err != nil {
+	alerts := current.PoolAlerts
+	if request.PoolAlerts != nil {
+		alerts = *request.PoolAlerts
+		alerts.Configured = true
+		if !alerts.Prepare() {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid model pool thresholds or upstream mapping"))
+			return
+		}
+	}
+	if err := service.ValidateSystemMetricAlertSettings(request.MonitorAlertEnabled || channelAlerts || alerts.Any(), request.MonitorTelegramBotToken, request.MonitorTelegramChatID); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, err)
 		return
 	}
@@ -222,6 +237,14 @@ func UpdatePerformanceOptions(c *gin.Context) {
 	}
 	if request.ChannelAlertEnabled != nil {
 		values["performance_setting.channel_alert_enabled"] = strconv.FormatBool(channelAlerts)
+	}
+	if request.PoolAlerts != nil {
+		encoded, err := common.Marshal(alerts)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		values["performance_setting.pool_alerts"] = string(encoded)
 	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
 		common.ApiError(c, err)
@@ -318,6 +341,11 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	if option.Key == "performance_setting.pool_alerts" {
+		// Persist the policy together with its validated Telegram destination.
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
 	if option.Key == "performance_setting.monitor_alert_enabled" ||
 		option.Key == "performance_setting.channel_alert_enabled" ||
 		option.Key == "performance_setting.monitor_telegram_bot_token" ||
@@ -345,7 +373,7 @@ func UpdateOption(c *gin.Context) {
 			chatID = strings.TrimSpace(option.Value.(string))
 			option.Value = chatID
 		}
-		if err := service.ValidateSystemMetricAlertSettings(enabled || channelAlerts, botToken, chatID); err != nil {
+		if err := service.ValidateSystemMetricAlertSettings(enabled || channelAlerts || setting.PoolAlerts.Any(), botToken, chatID); err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, err)
 			return
 		}

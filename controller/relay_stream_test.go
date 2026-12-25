@@ -50,7 +50,7 @@ func TestChannelHealthHTTPAttemptAndReport(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, "mapped-alias", info.AttemptTiming.UpstreamModel)
 	info.UpstreamModelName = "resolved-version"
-	perfmetrics.RecordChannelAttempt(ctx.Request.Context(), info, "test-channel", types.InitOpenAIError("server_error", resp.StatusCode))
+	perfmetrics.RecordChannelAttempt(ctx.Request.Context(), info, "test-channel", types.InitOpenAIError("server_error", resp.StatusCode), nil)
 
 	recorder := httptest.NewRecorder()
 	query, _ := gin.CreateTestContext(recorder)

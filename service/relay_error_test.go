@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,33 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestModelPoolRetryGuards(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "vip")
+	err := types.NewError(errors.New("channel failed"), types.ErrorCodeChannelNoAvailableKey)
+	newRequest := func(group string) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+		c.Request.Header.Set("Content-Type", "application/json")
+		SetModelPoolRequest(c, true, false)
+		RequestPolicy(c).BeginAttempt(&model.Channel{Id: 1}, group)
+		return c
+	}
+	assert.Equal(t, "attempt_budget_exhausted", DecideRelayRetry(newRequest("vip"), err, 0).Reason)
+	c := newRequest("vip")
+	require.True(t, ShouldRetryRelayError(c, err, 1))
+	RequestPolicy(c).BeginAttempt(&model.Channel{Id: 2}, "default")
+	assert.Equal(t, "attempt_budget_exhausted", DecideRelayRetry(c, err, 3).Reason)
+	c = newRequest("vip")
+	c.Writer.WriteHeaderNow()
+	assert.Equal(t, "response_started", DecideRelayRetry(c, err, 1).Reason)
+	c = newRequest("vip")
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	c.Request = c.Request.WithContext(ctx)
+	cancel()
+	assert.Equal(t, "client_cancelled", DecideRelayRetry(c, err, 1).Reason)
+	assert.Equal(t, "channel_error", DecideRelayRetry(newRequest("default"), err, 0).Reason)
+}
 
 func TestShouldRetryRelayErrorHonorsChannelPinOnChannelError(t *testing.T) {
 	err := types.NewError(errors.New("channel failed"), types.ErrorCodeChannelNoAvailableKey)

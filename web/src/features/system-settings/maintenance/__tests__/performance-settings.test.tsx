@@ -122,6 +122,39 @@ it('saves channel alerts with both resource switches off', async () => {
   )
 })
 
+it('saves independent model pool alerts and thresholds with the upstream mapping', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  await renderSettings()
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('switch', { name: 'Only one upstream remains' })
+  )
+  await user.click(screen.getByRole('switch', { name: 'Model circuit opened' }))
+  await user.type(
+    screen.getByLabelText('Upstream channel mapping'),
+    'SuperGPT=1,2'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/option/performance',
+      expect.objectContaining({
+        channel_alert_enabled: false,
+        pool_alerts: expect.objectContaining({
+          opened: true,
+          recovered: false,
+          single: true,
+          success_pct: 95,
+          cooldown: 15,
+          sources: 'SuperGPT=1,2',
+        }),
+      })
+    )
+  )
+})
+
 it('requires a destination before enabling channel alerts', async () => {
   await renderSettings()
   const user = userEvent.setup()

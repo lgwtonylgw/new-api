@@ -41,6 +41,11 @@ type ChannelHealthRow struct {
 	LastSeen         int64  `json:"last_seen"`
 	LastStatus       int    `json:"last_status"`
 	LastFailed       bool   `json:"last_failed"`
+	FirstOutputCount int    `json:"first_output_count"`
+	FirstOutputP95Ms *int64 `json:"first_output_p95_ms"`
+	Circuit          string `json:"circuit"`
+	Active           bool   `json:"routing_active"`
+	Financials
 }
 
 type ChannelHealthSnapshot struct {
@@ -57,6 +62,8 @@ type attemptSample struct {
 	status                        int
 	failed                        bool
 	recovered                     bool
+	firstOutputMs                 int64
+	charge, cost                  *float64
 }
 
 type attemptStore struct {
@@ -64,17 +71,19 @@ type attemptStore struct {
 	samples       []attemptSample
 	next          int
 	overwrittenMs int64
+	pool          *routePool
 }
 
 func newAttemptStore(capacity int) *attemptStore {
-	return &attemptStore{samples: make([]attemptSample, 0, capacity)}
+	return &attemptStore{samples: make([]attemptSample, 0, capacity), pool: newRoutePool()}
 }
 
-func RecordChannelAttempt(ctx context.Context, info *relaycommon.RelayInfo, name string, apiErr *types.NewAPIError) {
-	channelAttempts.finish(ctx, info, name, apiErr, time.Now())
+func RecordChannelAttempt(ctx context.Context, info *relaycommon.RelayInfo, name string, apiErr *types.NewAPIError, trial *RecoveryTrial) []PoolAlert {
+	return channelAttempts.finish(ctx, info, name, apiErr, time.Now(), trial)
 }
 
-func (s *attemptStore) finish(ctx context.Context, info *relaycommon.RelayInfo, name string, apiErr *types.NewAPIError, end time.Time) {
+func (s *attemptStore) finish(ctx context.Context, info *relaycommon.RelayInfo, name string, apiErr *types.NewAPIError, end time.Time, trial *RecoveryTrial) (notice []PoolAlert) {
+	defer trial.Release()
 	timing := info.AttemptTiming
 	info.AttemptTiming = relaycommon.AttemptTiming{}
 	if timing.Started.IsZero() || end.Before(timing.Started) || info.IsChannelTest || info.GetChannelID() <= 0 ||
@@ -117,18 +126,24 @@ func (s *attemptStore) finish(ctx context.Context, info *relaycommon.RelayInfo, 
 			Protocol:      info.RelayFormat,
 			Stream:        info.IsStream,
 		},
-		channelName: strings.Clone(name),
-		endMs:       end.UnixMilli(),
-		elapsedMs:   end.Sub(timing.Started).Milliseconds(),
-		firstDataMs: -1,
-		status:      timing.Status,
-		failed:      outcome == OutcomeFailure,
-		recovered:   info.HadUpstreamFailure && outcome == OutcomeSuccess,
+		channelName:   strings.Clone(name),
+		endMs:         end.UnixMilli(),
+		elapsedMs:     end.Sub(timing.Started).Milliseconds(),
+		firstDataMs:   -1,
+		firstOutputMs: -1,
+		charge:        timing.SettledUSD, cost: info.UpstreamCostUSD,
+		status:    timing.Status,
+		failed:    outcome == OutcomeFailure,
+		recovered: info.HadUpstreamFailure && outcome == OutcomeSuccess,
 	}
 	info.HadUpstreamFailure = sample.failed
+	if info.IsStream && !timing.FirstOutput.Before(timing.Started) && !timing.FirstOutput.After(end) {
+		sample.firstOutputMs = timing.FirstOutput.Sub(timing.Started).Milliseconds()
+	}
 	if info.IsStream && !timing.FirstData.Before(timing.Started) && !timing.FirstData.After(end) {
 		sample.firstDataMs = timing.FirstData.Sub(timing.Started).Milliseconds()
 	}
+	notice = s.pool.observe(sample, trial)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.samples) < cap(s.samples) {
@@ -138,6 +153,7 @@ func (s *attemptStore) finish(ctx context.Context, info *relaycommon.RelayInfo, 
 	s.overwrittenMs = max(s.overwrittenMs, s.samples[s.next].endMs)
 	s.samples[s.next] = sample
 	s.next = (s.next + 1) % len(s.samples)
+	return notice
 }
 
 func ChannelHealth(window time.Duration) ChannelHealthSnapshot {
@@ -158,7 +174,7 @@ func (s *attemptStore) snapshot(now time.Time, window time.Duration) ChannelHeal
 	type aggregate struct {
 		ChannelHealthRow
 		lastMs            int64
-		first             []int64
+		first, output     []int64
 		totalMs, failedMs int64
 	}
 	rows := make(map[AttemptDimensions]*aggregate)
@@ -173,6 +189,10 @@ func (s *attemptStore) snapshot(now time.Time, window time.Duration) ChannelHeal
 			rows[a.AttemptDimensions] = row
 		}
 		row.Attempts++
+		row.Financials.add(a.charge, a.cost)
+		if !a.failed && a.firstOutputMs >= 0 {
+			row.output = append(row.output, a.firstOutputMs)
+		}
 		if a.failed {
 			row.Failures++
 			row.failedMs += a.elapsedMs
@@ -193,6 +213,15 @@ func (s *attemptStore) snapshot(now time.Time, window time.Duration) ChannelHeal
 		}
 	}
 	for _, row := range rows {
+		row.Circuit = s.pool.state(routeOf(row.AttemptDimensions), now.UnixMilli())
+		row.Active = PoolActive(row.Group)
+		row.Financials.finish()
+		if n := len(row.output); n > 0 {
+			slices.Sort(row.output)
+			row.FirstOutputCount = n
+			p95 := row.output[(95*n-1)/100]
+			row.FirstOutputP95Ms = &p95
+		}
 		row.AverageMs = row.totalMs / int64(row.Attempts)
 		if successes := row.Attempts - row.Failures; successes > 0 {
 			avg := (row.totalMs - row.failedMs) / int64(successes)

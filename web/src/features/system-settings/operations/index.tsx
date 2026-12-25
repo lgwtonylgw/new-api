@@ -56,6 +56,7 @@ const defaultOperationsSettings: OperationsSettings = {
   'performance_setting.monitor_disk_threshold': 95,
   'performance_setting.monitor_alert_enabled': false,
   'performance_setting.channel_alert_enabled': false,
+  'performance_setting.pool_alerts': '',
   'performance_setting.monitor_telegram_bot_token': '',
   'performance_setting.monitor_telegram_chat_id': '',
   'perf_metrics_setting.enabled': true,

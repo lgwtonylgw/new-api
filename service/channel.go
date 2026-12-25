@@ -49,6 +49,7 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 	if success {
 		if transitioned {
 			queueChannelAlert(channelError.ChannelId, channelError.ChannelName, common.ChannelStatusAutoDisabled, reason)
+			watchedPools.channelChanged(channelError.ChannelId)
 		}
 		if shouldCloseActiveWebSocketsAfterDisable(channelError.ChannelId) {
 			CloseActiveWebSocketsForChannel(channelError.ChannelId, ChannelDisabledCloseReason)
@@ -65,6 +66,7 @@ func EnableChannel(channelId int, usingKey string, channelName string) bool {
 	_, transitioned := model.UpdateChannelStatusWithTransition(channelId, usingKey, common.ChannelStatusEnabled, "")
 	if transitioned {
 		queueChannelAlert(channelId, channelName, common.ChannelStatusEnabled, "")
+		watchedPools.channelChanged(channelId)
 		lang := RootUserLanguage()
 		params := map[string]any{"Name": channelName, "Id": channelId}
 		subject := i18n.Translate(lang, i18n.MsgChannelNotifyEnabledSubject, params)

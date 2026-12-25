@@ -30,7 +30,8 @@ type PerformanceSetting struct {
 	// MonitorAlertEnabled enables Telegram resource alerts independently of relay protection.
 	MonitorAlertEnabled bool `json:"monitor_alert_enabled"`
 	// ChannelAlertEnabled sends channel status changes independently of resource monitoring.
-	ChannelAlertEnabled bool `json:"channel_alert_enabled"`
+	ChannelAlertEnabled bool              `json:"channel_alert_enabled"`
+	PoolAlerts          PoolAlertSettings `json:"pool_alerts"`
 	// MonitorTelegramBotToken is shared by both types of operational alerts.
 	MonitorTelegramBotToken string `json:"monitor_telegram_bot_token"`
 	// MonitorTelegramChatID is the Telegram user, group, or channel that receives alerts.
@@ -49,6 +50,7 @@ var performanceSetting = PerformanceSetting{
 	MonitorMemoryThreshold:  90,
 	MonitorDiskThreshold:    95,
 	MonitorAlertEnabled:     false,
+	PoolAlerts:              DefaultPoolAlerts(),
 	MonitorTelegramBotToken: "",
 	MonitorTelegramChatID:   "",
 }
@@ -66,6 +68,13 @@ func init() {
 // syncToCommon 将配置同步到 common 包
 func syncToCommon() {
 	setting := performanceSetting
+	if !setting.PoolAlerts.Configured && setting.ChannelAlertEnabled && common.GetEnvOrDefaultBool("MODEL_POOL_MARGIN_ALERTS", false) {
+		setting.PoolAlerts.LowMargin, setting.PoolAlerts.Loss = true, true
+	}
+	if !setting.PoolAlerts.Prepare() {
+		// An invalid persisted configuration must not enable notifications.
+		setting.PoolAlerts = DefaultPoolAlerts()
+	}
 	performanceSettingSnapshot.Store(setting)
 
 	common.SetDiskCacheConfig(common.DiskCacheConfig{

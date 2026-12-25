@@ -136,9 +136,21 @@ func GetRandomSatisfiedChannel(
 	retry int,
 	filters []dto.ChannelFilter,
 ) (*Channel, error) {
+	return SelectSatisfiedChannel(group, model, retry, filters, nil)
+}
+
+// A ranker can only narrow the already authorized candidates. The original
+// weighted picker resolves ties. Never call back into the cache from here.
+type RouteCandidate struct {
+	ID       int
+	Priority int64
+}
+type RouteRanker func([]RouteCandidate) map[int]bool
+
+func SelectSatisfiedChannel(group, model string, retry int, filters []dto.ChannelFilter, rank RouteRanker) (*Channel, error) {
 	// if memory cache is disabled, get channel directly from database
 	if !common.MemoryCacheEnabled {
-		return GetChannel(group, model, retry, filters)
+		return selectDatabaseChannel(group, model, retry, filters, rank)
 	}
 
 	channelSyncLock.RLock()
@@ -153,10 +165,26 @@ func GetRandomSatisfiedChannel(
 		channels, _ = filterCandidateIDs(group2model2channels[group][normalizedModel], model, filters)
 	}
 
+	if rank != nil && len(channels) > 0 {
+		candidates := make([]RouteCandidate, 0, len(channels))
+		for _, id := range channels {
+			if ch := channelsIDM[id]; ch != nil && ch.Status == common.ChannelStatusEnabled {
+				candidates = append(candidates, RouteCandidate{id, ch.GetPriority()})
+			}
+		}
+		if keep := rank(candidates); keep != nil {
+			channels = nil
+			for _, ch := range candidates {
+				if keep[ch.ID] {
+					channels = append(channels, ch.ID)
+				}
+			}
+			retry = 0
+		}
+	}
 	if len(channels) == 0 {
 		return nil, nil
 	}
-
 	if len(channels) == 1 {
 		if channel, ok := channelsIDM[channels[0]]; ok {
 			return channel, nil

@@ -5,11 +5,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -87,6 +89,111 @@ func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, gro
 		Priority:  &priority,
 		Weight:    weight,
 	}).Error)
+}
+
+func TestPoolAffinityRetryKeepsActualGroup(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "default")
+	db := setupChannelSelectAutoGroupsTest(t)
+	const name = "affinity-retry"
+	createChannelSelectAutoGroupsChannel(t, db, 6411, "vip", name)
+	createChannelSelectAutoGroupsChannel(t, db, 6412, "default", name)
+	createChannelSelectAutoGroupsChannel(t, db, 6413, "default", name)
+	model.InitChannelCache()
+	rule := operation_setting.ChannelAffinityRule{
+		Name: t.Name(), ModelRegex: []string{"^affinity-retry$"}, SessionMode: "prefer",
+		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
+	}
+	settings := operation_setting.GetChannelAffinitySetting()
+	original := *settings
+	t.Cleanup(func() { *settings = original })
+	settings.Enabled, settings.Rules = true, []operation_setting.ChannelAffinityRule{rule}
+	cache := getChannelAffinityCache()
+	key := buildChannelAffinityCacheKeySuffix(rule, name, "auto", t.Name())
+	require.NoError(t, cache.SetWithTTL(key, 6412, time.Minute))
+	t.Cleanup(func() { _, _ = cache.DeleteMany([]string{key}) })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("X-Session", t.Name())
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	SetModelPoolRequest(c, true, false)
+	param := &RetryParam{Ctx: c, TokenGroup: "auto", ModelName: name}
+	first, group, selectErr := SelectChannelForRequest(c, name, param)
+	require.Nil(t, selectErr)
+	require.NotNil(t, first)
+	require.Equal(t, 6412, first.Id)
+	require.Equal(t, "default", group)
+	assert.Equal(t, 1, common.GetContextKeyInt(c, constant.ContextKeyAutoGroupIndex))
+	AppendUsedChannel(c, first.Id)
+	param.IncreaseRetry()
+	next, group, err := CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, 6413, next.Id)
+	assert.Equal(t, "default", group)
+	assert.Equal(t, group, common.GetContextKeyString(c, constant.ContextKeyAutoGroup))
+}
+
+func TestPoolRetryDoesNotCrossGroupWithoutAuthorization(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "vip")
+	db := setupChannelSelectAutoGroupsTest(t)
+	const name = "same-model"
+	createChannelSelectAutoGroupsChannel(t, db, 6401, "vip", name)
+	createChannelSelectAutoGroupsChannel(t, db, 6402, "default", name)
+	// The first route is also the highest priority static backup.
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 6401).Updates(map[string]any{"group": "vip,default", "priority": 10}).Error)
+	priority := int64(10)
+	require.NoError(t, db.Create(&model.Ability{Group: "default", Model: name, ChannelId: 6401, Enabled: true, Priority: &priority}).Error)
+	model.InitChannelCache()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	SetModelPoolRequest(c, true, false)
+	param := &RetryParam{Ctx: c, TokenGroup: "auto", ModelName: name}
+	first, group, err := CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.Equal(t, 6401, first.Id)
+	require.Equal(t, "vip", group)
+	AppendUsedChannel(c, first.Id)
+	param.IncreaseRetry()
+	next, _, err := CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Nil(t, next)
+	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, true)
+	next, group, err = CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "default", group)
+	assert.Equal(t, 6402, next.Id)
+}
+
+func TestPoolGeminiStreamUsesRequestSemantics(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "vip")
+	for action, stream := range map[string]bool{"generateContent": false, "streamGenerateContent": true, "generateContent?alt=sse": true} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", "/v1beta/models/gemini:"+action, nil)
+		c.Request.Header.Set("Content-Type", "application/json")
+		SetModelPoolRequest(c, false, false)
+		key, active := poolFor(c, "vip", "gemini")
+		require.True(t, active)
+		assert.Equal(t, stream, key.Stream, action)
+	}
+}
+
+func TestPoolExcludesContinuationsAndImages(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "vip")
+	for _, path := range []string{"/v1/responses", "/v1/images/generations", "/v1/realtime"} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest("POST", path, nil)
+		c.Request.Header.Set("Content-Type", "application/json")
+		SetModelPoolRequest(c, true, path == "/v1/responses")
+		_, active := poolFor(c, "vip", "m")
+		assert.False(t, active)
+	}
 }
 
 func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(t *testing.T) {

@@ -51,6 +51,7 @@ import { Input } from '@/components/ui/input'
 import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -73,6 +74,33 @@ import { safeNumberFieldProps } from '../utils/numeric-field'
  * form internally with proper nested objects and only flatten back to the
  * server-side key format right before persisting.
  */
+const poolSchema = z.object({
+  opened: z.boolean().default(false),
+  recovered: z.boolean().default(false),
+  empty: z.boolean().default(false),
+  single: z.boolean().default(false),
+  success: z.boolean().default(false),
+  latency: z.boolean().default(false),
+  low_margin: z.boolean().default(false),
+  loss: z.boolean().default(false),
+  success_pct: z.number().int().min(1).max(100).default(95),
+  first_ms: z.number().int().min(1).max(600000).default(5000),
+  total_ms: z.number().int().min(1).max(600000).default(30000),
+  margin_pct: z.number().int().min(1).max(100).default(10),
+  min_samples: z.number().int().min(5).max(64).default(20),
+  cooldown: z.number().int().min(1).max(1440).default(15),
+  sources: z.string().max(32768).default(''),
+})
+
+function poolDefaults(raw?: string) {
+  if (!raw) return poolSchema.parse({})
+  try {
+    return poolSchema.parse(JSON.parse(raw))
+  } catch {
+    return poolSchema.parse({})
+  }
+}
+
 const perfSchema = z.object({
   performance_setting: z.object({
     disk_cache_enabled: z.boolean(),
@@ -85,6 +113,7 @@ const perfSchema = z.object({
     monitor_disk_threshold: z.coerce.number().min(0).max(100),
     monitor_alert_enabled: z.boolean(),
     channel_alert_enabled: z.boolean(),
+    pool_alerts: poolSchema,
     monitor_telegram_bot_token: z.string(),
     monitor_telegram_chat_id: z.string(),
   }),
@@ -104,6 +133,7 @@ type FlatPerfDefaults = {
   'performance_setting.monitor_disk_threshold': number
   'performance_setting.monitor_alert_enabled': boolean
   'performance_setting.channel_alert_enabled': boolean
+  'performance_setting.pool_alerts'?: string
   'performance_setting.monitor_telegram_bot_token': string
   'performance_setting.monitor_telegram_chat_id': string
 }
@@ -127,6 +157,7 @@ const buildFormDefaults = (defaults: FlatPerfDefaults): PerfFormInput => ({
       defaults['performance_setting.monitor_alert_enabled'],
     channel_alert_enabled:
       defaults['performance_setting.channel_alert_enabled'],
+    pool_alerts: poolDefaults(defaults['performance_setting.pool_alerts']),
     monitor_telegram_bot_token:
       defaults['performance_setting.monitor_telegram_bot_token'] ?? '',
     monitor_telegram_chat_id:
@@ -155,6 +186,9 @@ const normalizeFormValues = (values: PerfFormValues): FlatPerfDefaults => ({
     values.performance_setting.monitor_alert_enabled,
   'performance_setting.channel_alert_enabled':
     values.performance_setting.channel_alert_enabled,
+  'performance_setting.pool_alerts': JSON.stringify(
+    values.performance_setting.pool_alerts
+  ),
   'performance_setting.monitor_telegram_bot_token':
     values.performance_setting.monitor_telegram_bot_token.trim(),
   'performance_setting.monitor_telegram_chat_id':
@@ -262,7 +296,12 @@ export function PerformanceSection(props: Props) {
     const normalized = normalizeFormValues(values)
     const changedKeys = (
       Object.keys(normalized) as Array<keyof FlatPerfDefaults>
-    ).filter((key) => normalized[key] !== baselineRef.current[key])
+    ).filter((key) =>
+      key === 'performance_setting.pool_alerts'
+        ? normalized[key] !==
+          JSON.stringify(poolDefaults(baselineRef.current[key]))
+        : normalized[key] !== baselineRef.current[key]
+    )
 
     if (changedKeys.length === 0) {
       toast.info(t('No changes to save'))
@@ -274,6 +313,9 @@ export function PerformanceSection(props: Props) {
       await requireServerSuccess(
         await updatePerformanceOptions({
           ...values.performance_setting,
+          pool_alerts: changedKeys.includes('performance_setting.pool_alerts')
+            ? values.performance_setting.pool_alerts
+            : undefined,
           monitor_telegram_bot_token:
             normalized['performance_setting.monitor_telegram_bot_token'],
           monitor_telegram_chat_id:
@@ -735,6 +777,133 @@ export function PerformanceSection(props: Props) {
               {isTestingAlert ? t('Sending...') : t('Send Test Alert')}
             </Button>
           </div>
+          <Separator />
+          <div>
+            <h4 className='font-medium'>{t('Model pool Telegram alerts')}</h4>
+            <p className='text-muted-foreground mt-1 text-xs'>
+              {t(
+                'Uses the Telegram destination above. Enable performance metrics first. Circuit alerts require routing for the group.'
+              )}
+            </p>
+          </div>
+          <div className='grid grid-cols-1 gap-3 md:grid-cols-2'>
+            {(
+              [
+                ['opened', t('Model circuit opened')],
+                ['recovered', t('Model circuit recovered')],
+                ['empty', t('No available channel in the pool')],
+                ['single', t('Only one upstream remains')],
+                ['success', t('Low success rate')],
+                ['latency', t('High P95 latency')],
+                ['low_margin', t('Low gross margin')],
+                ['loss', t('Negative gross margin')],
+              ] as const
+            ).map(([key, label]) => (
+              <FormField
+                key={key}
+                control={form.control}
+                name={`performance_setting.pool_alerts.${key}` as const}
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{label}</FormLabel>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value ?? false}
+                        onCheckedChange={(checked) => {
+                          if (checked) {
+                            for (const [name, message] of [
+                              [
+                                'performance_setting.monitor_telegram_bot_token',
+                                t('Enter a Telegram bot token first'),
+                              ],
+                              [
+                                'performance_setting.monitor_telegram_chat_id',
+                                t('Enter a Telegram chat ID first'),
+                              ],
+                            ] as const) {
+                              if (!form.getValues(name).trim()) {
+                                form.setError(
+                                  name,
+                                  { message },
+                                  { shouldFocus: true }
+                                )
+                                return
+                              }
+                              form.clearErrors(name)
+                            }
+                          }
+                          field.onChange(checked)
+                        }}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            ))}
+          </div>
+          <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
+            {(
+              [
+                ['success_pct', t('Success rate below (%)'), 1, 100],
+                ['first_ms', t('First output P95 above (ms)'), 1, 600000],
+                ['total_ms', t('Completion P95 above (ms)'), 1, 600000],
+                ['margin_pct', t('Gross margin below (%)'), 1, 100],
+                ['min_samples', t('Minimum quality samples'), 5, 64],
+                ['cooldown', t('Cooldown per alert (minutes)'), 1, 1440],
+              ] as const
+            ).map(([key, label, min, max]) => (
+              <FormField
+                key={key}
+                control={form.control}
+                name={`performance_setting.pool_alerts.${key}` as const}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{label}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={min}
+                        max={max}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ))}
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Up to 64 attempts per route in 15 minutes. Margin alerts require 5 matched costs. Thresholds only affect alerts.'
+            )}
+          </p>
+          <FormField
+            control={form.control}
+            name='performance_setting.pool_alerts.sources'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Upstream channel mapping')}</FormLabel>
+                <FormControl>
+                  <Textarea
+                    className='font-mono'
+                    rows={3}
+                    placeholder={'SuperGPT=1,2\nLLMHub=3,4'}
+                    {...field}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'One upstream per line. Assign each channel ID once. Unmapped channels are never grouped together.'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
         </SettingsForm>
       </Form>
 

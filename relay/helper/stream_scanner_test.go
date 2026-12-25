@@ -33,6 +33,15 @@ func (w *headerCommitWriter) WriteHeader(code int) {
 	w.ResponseRecorder.WriteHeader(code)
 }
 
+func TestFirstOutputExcludesMetadataAndIncludesTools(t *testing.T) {
+	for _, frame := range []string{`{"choices":[{"delta":{"role":"assistant"}}]}`, `{"type":"response.created"}`, `{"usage":{"input_tokens":1}}`, `{"candidates":[{"content":{"parts":[{"thought":true,"text":"thinking"}]}}]}`} {
+		assert.False(t, hasModelOutput(frame))
+	}
+	for _, frame := range []string{`{"choices":[{"delta":{"content":"hello"}}]}`, `{"type":"response.output_text.delta","delta":"text"}`, `{"type":"content_block_start","content_block":{"type":"tool_use"}}`, `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"test"}}]}}]}`} {
+		assert.True(t, hasModelOutput(frame))
+	}
+}
+
 func TestStreamScannerHandler_RequestKeepAliveHandoff(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds

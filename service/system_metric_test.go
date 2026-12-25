@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/require"
@@ -202,6 +204,40 @@ func TestChannelAlertsAreIndependentAndRedactUpstreamErrors(t *testing.T) {
 	deliver()
 	require.Len(t, messages, 2)
 	require.NotContains(t, channelAlertText(42, "GPT", common.ChannelStatusAutoDisabled, "secret"), "secret")
+}
+
+func TestPoolAlertsCooldownAndSwitches(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	cfg := performance_setting.DefaultPoolAlerts()
+	cfg.Sources = "A=1,2\nB=2"
+	require.False(t, cfg.Prepare())
+	cfg.Sources = "A=1,2\nB=3"
+	require.True(t, cfg.Prepare())
+	cfg.Opened, cfg.Recovered = true, true
+	settings := performance_setting.PerformanceSetting{PoolAlerts: cfg, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-1"}
+	q := channelAlertQueue{events: make(chan channelAlert, 4)}
+	var d poolCooldown
+	a := perfmetrics.PoolAlert{PoolKey: perfmetrics.PoolKey{Group: "vip", Model: "chat"}, ID: 11, Kind: performance_setting.PoolOpened}
+	d.enqueue(a, "", settings, 0, &q)
+	d.enqueue(a, "", settings, 899, &q)
+	require.Len(t, q.events, 1)
+	a.Kind = performance_setting.PoolRecovered
+	d.enqueue(a, "", settings, 1, &q)
+	a.Kind = performance_setting.PoolOpened
+	d.enqueue(a, "", settings, 2, &q)
+	require.Len(t, q.events, 3)
+	alert, n := q.batch(<-q.events)
+	require.Equal(t, 1, n)
+	require.Contains(t, alert.text, "#11")
+	require.Contains(t, alert.text, "vip")
+	require.NotContains(t, alert.text, "channel.pool_")
+	require.True(t, alert.matches(settings))
+	settings.PoolAlerts.Opened = false
+	require.False(t, alert.matches(settings))
+	require.NotNil(t, q.pending)
+	require.True(t, q.pending.matches(settings))
+	settings.MonitorTelegramChatID = "-2"
+	require.False(t, q.pending.matches(settings))
 }
 
 func TestChannelAlertBatchAndBackoff(t *testing.T) {

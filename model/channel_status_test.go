@@ -291,6 +291,43 @@ func withChannelStatusDatabases(t *testing.T, run func(*testing.T, *gorm.DB)) {
 	}
 }
 
+func TestRankedCandidateDatabaseMatrix(t *testing.T) {
+	withChannelStatusDatabases(t, func(t *testing.T, db *gorm.DB) {
+		oldCache := common.MemoryCacheEnabled
+		t.Cleanup(func() { common.MemoryCacheEnabled = oldCache })
+		var ids []int
+		for i, group := range []string{"alpha", "alpha", "other", "alpha"} {
+			ch := Channel{Group: group, Name: "candidate", Models: "chat", Priority: common.GetPointer(int64(10 - i)), Status: common.ChannelStatusEnabled}
+			if i == 3 {
+				ch.Status = common.ChannelStatusManuallyDisabled
+			}
+			require.NoError(t, db.Create(&ch).Error)
+			require.NoError(t, ch.AddAbilities(db))
+			ids = append(ids, ch.Id)
+		}
+		for _, cached := range []bool{false, true} {
+			common.MemoryCacheEnabled = cached
+			if cached {
+				require.NoError(t, ReloadChannelCache())
+			}
+			ch, err := SelectSatisfiedChannel("alpha", "chat", 0, nil, func(in []RouteCandidate) map[int]bool {
+				assert.ElementsMatch(t, []RouteCandidate{{ids[0], 10}, {ids[1], 9}}, in)
+				return map[int]bool{ids[1]: true, ids[2]: true, ids[3]: true}
+			})
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, ids[1], ch.Id)
+			ch, err = SelectSatisfiedChannel("alpha", "chat", 0, nil, func([]RouteCandidate) map[int]bool { return map[int]bool{} })
+			require.NoError(t, err)
+			assert.Nil(t, ch)
+			ch, err = GetRandomSatisfiedChannel("alpha", "chat", 0, nil)
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			assert.Equal(t, ids[0], ch.Id)
+		}
+	})
+}
+
 func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 	withChannelStatusDatabases(t, func(t *testing.T, db *gorm.DB) {
 		oldTag, newTag := "old-tag", "new-tag"

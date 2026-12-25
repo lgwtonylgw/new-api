@@ -30,6 +30,15 @@ test('health loads on demand, filters attempts, and hides channel identity', asy
   const user = userEvent.setup()
   const row: ChannelHealthRow = {
     channel_id: 33,
+    first_output_p95_ms: 321,
+    first_output_count: 7,
+    circuit: 'open',
+    routing_active: true,
+    settled: 8,
+    matched: 4,
+    charged_usd: 1.5,
+    matched_usd: 1,
+    cost_usd: 1.2,
     channel_name: 'Primary station',
     group: 'default',
     model: 'chat-alpha',
@@ -60,6 +69,11 @@ test('health loads on demand, filters attempts, and hides channel identity', asy
           {
             ...row,
             channel_id: 34,
+            circuit: 'learning',
+            matched: 0,
+            matched_usd: 0,
+            cost_usd: 0,
+            first_output_p95_ms: null,
             last_failed: false,
             channel_name: 'Second station',
             model: 'chat-beta',
@@ -95,6 +109,14 @@ test('health loads on demand, filters attempts, and hides channel identity', asy
   expect(screen.getAllByText('Failed')).toHaveLength(2)
   expect(screen.getByText('0 ms (8)')).toBeTruthy()
   expect(screen.getByText(/window is incomplete/)).toBeTruthy()
+  expect(screen.getByText('Circuit open')).toBeTruthy()
+  expect(screen.getByText('321 ms (7)')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Group' }))
+  expect(screen.getByText('4 / 16')).toBeTruthy()
+  expect(screen.getByText(/-20%/)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Model' }))
+  expect(screen.getByText('0 / 8')).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Route health' }))
   await user.type(screen.getByRole('searchbox'), 'beta')
   expect(screen.queryByText(/Primary station/)).toBeNull()
   expect(screen.getByText(/Second station/)).toBeTruthy()
@@ -107,6 +129,8 @@ test('health loads on demand, filters attempts, and hides channel identity', asy
   )
   rerender(view(false))
   expect(await screen.findByText('••••')).toBeTruthy()
+  expect(screen.queryByText(/-20%/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Group' })).toBeNull()
   expect(screen.queryByText(/Second station/)).toBeNull()
   await user.clear(screen.getByRole('searchbox'))
   await user.type(screen.getByRole('searchbox'), 'station')

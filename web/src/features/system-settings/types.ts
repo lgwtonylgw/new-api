@@ -40,6 +40,23 @@ export type UpdateOptionResponse = {
 }
 
 export type PerformanceOptionsUpdateRequest = {
+  pool_alerts?: {
+    opened: boolean
+    recovered: boolean
+    empty: boolean
+    single: boolean
+    success: boolean
+    latency: boolean
+    low_margin: boolean
+    loss: boolean
+    success_pct: number
+    first_ms: number
+    total_ms: number
+    margin_pct: number
+    min_samples: number
+    cooldown: number
+    sources: string
+  }
   disk_cache_enabled: boolean
   disk_cache_threshold_mb: number
   disk_cache_max_size_mb: number
@@ -421,6 +438,7 @@ export type OperationsSettings = {
   'performance_setting.monitor_disk_threshold': number
   'performance_setting.monitor_alert_enabled': boolean
   'performance_setting.channel_alert_enabled': boolean
+  'performance_setting.pool_alerts': string
   'performance_setting.monitor_telegram_bot_token': string
   'performance_setting.monitor_telegram_chat_id': string
   'perf_metrics_setting.enabled': boolean

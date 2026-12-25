@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -112,7 +113,6 @@ func (p *RetryParam) ResetRetryNextTry() {
 //	Retry=3: GroupB, priority1 (startRetryIndex=2, priorityRetry=1)
 //	         分组B, 优先级1
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, error) {
-	filters := GetChannelConstraints(param.Ctx).Filters
 	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
 
 	if param.TokenGroup == "auto" {
@@ -133,6 +133,20 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 		}
 
+		// An affinity hit may start in a later group. Recheck its name against
+		// the current allowed list before selecting any retry candidate.
+		if !crossGroupRetry && (affinityRetryOffset > 0 || param.Ctx.GetBool(poolSelectedKey)) && len(param.Ctx.GetStringSlice("use_channel")) > 0 {
+			group := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup)
+			if group != "" {
+				if !slices.Contains(autoGroups, group) {
+					return nil, group, nil
+				}
+				priority := max(param.GetRetry()-affinityRetryOffset, 0)
+				ch, err := pickChannel(param.Ctx, group, param.ModelName, priority)
+				return ch, group, err
+			}
+		}
+
 		// A later group can still serve the model after an earlier lookup fails.
 		var lookupErr error
 		for i := startGroupIndex; i < len(autoGroups); i++ {
@@ -147,12 +161,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			priorityRetry := max(groupRetry-affinityRetryOffset, 0)
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			candidate, groupErr := model.GetRandomSatisfiedChannel(
-				autoGroup,
-				param.ModelName,
-				priorityRetry,
-				filters,
-			)
+			candidate, groupErr := pickChannel(param.Ctx, autoGroup, param.ModelName, priorityRetry)
 			if groupErr != nil {
 				lookupErr = groupErr
 			}
@@ -197,12 +206,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		return nil, param.TokenGroup, lookupErr
 	}
 
-	channel, err := model.GetRandomSatisfiedChannel(
-		param.TokenGroup,
-		param.ModelName,
-		max(param.GetRetry()-affinityRetryOffset, 0),
-		filters,
-	)
+	channel, err := pickChannel(param.Ctx, param.TokenGroup, param.ModelName, max(param.GetRetry()-affinityRetryOffset, 0))
 	if err != nil {
 		return nil, param.TokenGroup, err
 	}
@@ -317,6 +321,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	if retry.GetRetry() == 0 {
 		if preferredChannelID, found := GetPreferredChannelByAffinity(c, modelName, usingGroup); found {
 			affinityUsable := false
+			temporarilyIsolated := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false
 			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
@@ -325,10 +330,15 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			if affinitySatisfied {
 				if usingGroup == "auto" {
 					userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-					for _, g := range GetRequestAutoGroups(c, userGroup) {
+					for groupIndex, g := range GetRequestAutoGroups(c, userGroup) {
 						if model.IsChannelEnabledForGroupModel(g, modelName, preferred.Id) {
+							if !affinityRouteAvailable(c, g, modelName, preferred.Id) {
+								temporarilyIsolated = true
+								break
+							}
 							selectGroup = g
 							common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
+							common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, groupIndex)
 							channel = preferred
 							affinityUsable = true
 							MarkChannelAffinityUsed(c, g, preferred.Id)
@@ -336,13 +346,17 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 						}
 					}
 				} else if model.IsChannelEnabledForGroupModel(usingGroup, modelName, preferred.Id) {
-					channel = preferred
-					selectGroup = usingGroup
-					affinityUsable = true
-					MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+					if !affinityRouteAvailable(c, usingGroup, modelName, preferred.Id) {
+						temporarilyIsolated = true
+					} else {
+						channel = preferred
+						selectGroup = usingGroup
+						affinityUsable = true
+						MarkChannelAffinityUsed(c, usingGroup, preferred.Id)
+					}
 				}
 			}
-			if !affinityUsable && !ShouldKeepChannelAffinityOnChannelDisabled() {
+			if !affinityUsable && !temporarilyIsolated && !ShouldKeepChannelAffinityOnChannelDisabled() {
 				ClearCurrentChannelAffinityCache(c)
 			}
 			if !affinityUsable && RequestPolicy(c).SessionMode == "strict" {

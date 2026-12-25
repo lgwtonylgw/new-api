@@ -469,6 +469,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	requestedQuota := summary.Quota
 	chargedQuota, settleErr := settleTextOrAudioBilling(ctx, relayInfo, requestedQuota)
 	summary.Quota = chargedQuota
+	// Observe the final charge only. The health monitor never participates in settlement.
+	if settleErr == nil && relayInfo.BillingSource != "subscription" && chargedQuota >= 0 && common.QuotaPerUnit > 0 && !relayInfo.AttemptTiming.Started.IsZero() {
+		charged := float64(chargedQuota) / common.QuotaPerUnit
+		relayInfo.AttemptTiming.SettledUSD = &charged
+	}
 	if settleErr != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", settleErr.Error()))
 	}

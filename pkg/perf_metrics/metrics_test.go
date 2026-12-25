@@ -12,9 +12,295 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	ps "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPoolPrefersReliabilityThenLatencyAndRespectsRetry(t *testing.T) {
+	p := newRoutePool()
+	k := PoolKey{Group: "ops", Model: "chat", Protocol: types.RelayFormatClaude, Stream: true}
+	candidates := []model.RouteCandidate{{ID: 1, Priority: 10}, {ID: 2, Priority: 10}, {ID: 3, Priority: 1}}
+	now := int64(1800000000000)
+	for _, id := range []int{1, 2} {
+		s := &routeState{}
+		p.routes[routeKey{k, id}] = s
+		for i := range 20 {
+			s.record(observation{end: now - 20000 + int64(i), latency: int64(id * 1000), failed: id == 1 && i == 1}, nil)
+		}
+	}
+	keep, reason, _ := p.choose(k, candidates, nil, now, false)
+	assert.Equal(t, map[int]bool{2: true}, keep)
+	assert.Equal(t, "reliability", reason)
+	mixed := append(candidates, model.RouteCandidate{ID: 4, Priority: 10})
+	keep, _, _ = p.choose(k, mixed, nil, now, false)
+	assert.Equal(t, map[int]bool{2: true}, keep)
+	keep, reason, _ = p.choose(k, mixed, nil, now, true)
+	assert.Equal(t, "learning", reason)
+	assert.Equal(t, map[int]bool{4: true}, keep)
+	keep, _, _ = p.choose(k, mixed, []int{1}, now, true)
+	assert.Equal(t, map[int]bool{2: true}, keep)
+	p.routes[routeKey{k, 1}].recent[1].failed = false
+	keep, reason, _ = p.choose(k, candidates, nil, now, false)
+	assert.Equal(t, "latency", reason)
+	assert.Equal(t, map[int]bool{1: true}, keep)
+	keep, _, _ = p.choose(k, candidates, []int{1, 2}, now, false)
+	assert.Equal(t, map[int]bool{3: true}, keep)
+	keep, _, _ = p.choose(k, candidates, nil, now+rankWindow, false)
+	assert.Equal(t, map[int]bool{1: true, 2: true}, keep)
+}
+
+func TestPoolUsesMatchedCostOnlyToBreakLatencyTie(t *testing.T) {
+	p := newRoutePool()
+	k := PoolKey{Group: "ops", Model: "m"}
+	now := int64(1800000000000)
+	candidates := []model.RouteCandidate{{ID: 1}, {ID: 2}}
+	for _, id := range []int{1, 2} {
+		s := &routeState{}
+		p.routes[routeKey{k, id}] = s
+		for range 20 {
+			s.record(observation{end: now, latency: 1000, revenue: common.GetPointer(1.0), cost: common.GetPointer(0.25 * float64(id))}, nil)
+		}
+	}
+	keep, why, _ := p.choose(k, candidates, nil, now, false)
+	assert.Equal(t, "cost", why)
+	assert.Equal(t, map[int]bool{1: true}, keep)
+	p.routes[routeKey{k, 2}].recent[0].cost = nil
+	keep, _, _ = p.choose(k, candidates, nil, now, false)
+	assert.Len(t, keep, 2)
+}
+
+func TestPoolIsolatesFailuresAndRequiresSerialRecovery(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "ops")
+	p := newRoutePool()
+	d := AttemptDimensions{ChannelID: 1, Group: "ops", Model: "chat", Protocol: types.RelayFormatClaude}
+	now := int64(1800000000000)
+	for i := range 3 {
+		p.observe(attemptSample{AttemptDimensions: d, endMs: now + int64(i), failed: true}, nil)
+	}
+	k := routeOf(d)
+	candidates := []model.RouteCandidate{{ID: 1}, {ID: 2}}
+	keep, _, _ := p.choose(k.PoolKey, candidates, nil, now+1000, false)
+	assert.Equal(t, map[int]bool{2: true}, keep)
+	other := k.PoolKey
+	other.Model = "unaffected"
+	keep, _, _ = p.choose(other, candidates, nil, now+1000, false)
+	assert.Len(t, keep, 2)
+	p.observe(attemptSample{AttemptDimensions: d, endMs: now + 3000}, nil)
+	assert.Equal(t, "open", p.state(k, now+3000))
+	for i := range 3 {
+		tick := now + 31000 + int64(1000*i)
+		keep, why, probe := p.choose(k.PoolKey, candidates, nil, tick, false)
+		require.Equal(t, "recovery", why)
+		require.NotNil(t, probe)
+		require.Equal(t, map[int]bool{1: true}, keep)
+		keep, _, _ = p.choose(k.PoolKey, candidates, nil, tick+10, false)
+		assert.Equal(t, map[int]bool{2: true}, keep)
+		p.observe(attemptSample{AttemptDimensions: d, endMs: tick + 500}, probe)
+	}
+	assert.Equal(t, "learning", p.state(k, now+35000))
+}
+
+func TestPoolAffinityOwnsItsRecoveryTrial(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "ops")
+	p := newRoutePool()
+	d := AttemptDimensions{ChannelID: 1, Group: "ops", Model: "chat"}
+	k := routeOf(d)
+	now := int64(1800000000000)
+	for range 3 {
+		p.observe(attemptSample{AttemptDimensions: d, endMs: now, failed: true}, nil)
+	}
+	ok, _ := p.tryAffinity(k, now+1)
+	require.False(t, ok)
+	ok, expired := p.tryAffinity(k, now+30000)
+	require.True(t, ok)
+	require.NotNil(t, expired)
+	ok, _ = p.tryAffinity(k, now+30001)
+	assert.False(t, ok)
+	keep, _, _ := p.choose(k.PoolKey, []model.RouteCandidate{{ID: 1}}, nil, now+30001, false)
+	assert.Empty(t, keep)
+	now = expired.expires
+	ok, current := p.tryAffinity(k, now)
+	require.True(t, ok)
+	require.NotNil(t, current)
+	expired.Release()
+	p.observe(attemptSample{AttemptDimensions: d, endMs: now + 1}, nil)
+	p.observe(attemptSample{AttemptDimensions: d, endMs: now + 2, failed: true}, expired)
+	assert.Same(t, current, p.routes[k].trial)
+	assert.Zero(t, p.routes[k].passes)
+	current.Release()
+	for i := range 3 {
+		ok, probe := p.tryAffinity(k, now+10+int64(i))
+		require.True(t, ok)
+		require.NotNil(t, probe)
+		p.observe(attemptSample{AttemptDimensions: d, endMs: now + 11 + int64(i)}, probe)
+	}
+	assert.Equal(t, "learning", p.state(k, now+20))
+}
+
+func TestPoolFailedTrialRefreshesIsolation(t *testing.T) {
+	p := newRoutePool()
+	k := routeKey{PoolKey{Group: "ops", Model: "chat"}, 1}
+	now := int64(1800000000000)
+	state := &routeState{}
+	p.routes[k] = state
+	for range 3 {
+		state.record(observation{end: now, failed: true}, nil)
+	}
+	candidates := []model.RouteCandidate{{ID: 1}}
+	trial := now + rankWindow - 1000
+	_, reason, probe := p.choose(k.PoolKey, candidates, nil, trial, false)
+	require.Equal(t, "recovery", reason)
+	state.record(observation{end: trial + 500, failed: true}, probe)
+	keep, _, _ := p.choose(k.PoolKey, candidates, nil, now+rankWindow+1000, false)
+	assert.Empty(t, keep)
+	assert.Equal(t, "open", p.state(k, now+rankWindow+1000))
+}
+
+func TestPoolAlertSignals(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "ops")
+	cfg := ps.DefaultPoolAlerts()
+	cfg.Opened, cfg.Recovered, cfg.Empty, cfg.Single, cfg.Success, cfg.Latency = true, true, true, true, true, true
+	cfg.MinSamples = 5
+	cfg.Sources = "SuperGPT=1,2\nLLMHub=3"
+	require.True(t, cfg.Prepare())
+	key := routeKey{PoolKey{Group: "ops", Model: "m", Stream: true}, 1}
+	p := newRoutePool()
+	s := &routeState{}
+	p.routes[key] = s
+	now := int64(1800000000000)
+	candidates := []model.RouteCandidate{{ID: 1}, {ID: 2}, {ID: 3}}
+	full := p.availability(key.PoolKey, candidates, cfg, now)
+	require.Len(t, full, 2)
+	require.True(t, full[0].Healthy && full[1].Healthy)
+	single := p.availability(key.PoolKey, candidates[:2], cfg, now)[1]
+	require.False(t, single.Healthy)
+	assert.Equal(t, ps.PoolSingle, single.Kind)
+	assert.Equal(t, "supergpt", single.Provider)
+	partial := p.availability(key.PoolKey, []model.RouteCandidate{{ID: 1}, {ID: 4}}, cfg, now)
+	require.Len(t, partial, 1)
+	require.Equal(t, ps.PoolEmpty, partial[0].Kind)
+	require.True(t, partial[0].Healthy)
+	o := observation{end: now, latency: 6000}
+	for range 4 {
+		s.record(o, nil)
+	}
+	assert.Empty(t, s.alerts(key, o, false, cfg))
+	s.record(o, nil)
+	alerts := s.alerts(key, o, false, cfg)
+	require.Len(t, alerts, 2)
+	require.True(t, alerts[0].Healthy)
+	assert.Equal(t, ps.PoolLatency, alerts[1].Kind)
+	require.False(t, alerts[1].Healthy)
+	nonStream := key
+	nonStream.Stream = false
+	assert.True(t, s.alerts(nonStream, o, false, cfg)[1].Healthy)
+	o.failed = true
+	s.record(o, nil)
+	alerts = s.alerts(key, o, false, cfg)
+	require.Len(t, alerts, 2)
+	assert.Equal(t, ps.PoolSuccess, alerts[0].Kind)
+	s.record(o, nil)
+	s.record(o, nil)
+	require.Equal(t, ps.PoolOpened, s.alerts(key, o, false, cfg)[0].Kind)
+	empty := p.availability(key.PoolKey, candidates[:1], cfg, now)
+	require.Len(t, empty, 1)
+	require.Equal(t, ps.PoolEmpty, empty[0].Kind)
+	require.False(t, empty[0].Healthy)
+	o.failed = false
+	for i := range 3 {
+		o.end = now + 31000 + int64(i)
+		_, trial := p.tryAffinity(key, o.end)
+		s.record(o, trial)
+		alerts = s.alerts(key, o, true, cfg)
+		if i < 2 {
+			for _, a := range alerts {
+				require.NotEqual(t, ps.PoolRecovered, a.Kind)
+			}
+		}
+	}
+	require.Len(t, alerts, 1)
+	assert.Equal(t, ps.PoolRecovered, alerts[0].Kind)
+}
+
+func TestPoolAlertFinancialWindowSurvivesRecovery(t *testing.T) {
+	t.Setenv("MODEL_POOL_GROUPS", "ops")
+	cfg := ps.DefaultPoolAlerts()
+	cfg.Loss, cfg.LowMargin = true, true
+	p := newRoutePool()
+	a := attemptSample{AttemptDimensions: AttemptDimensions{ChannelID: 42, Group: "ops", Model: "chat"}, endMs: 1800000000000, charge: common.GetPointer(1.0), cost: common.GetPointer(1.2)}
+	key := routeOf(a.AttemptDimensions)
+	for range 4 {
+		p.observe(a, nil)
+	}
+	s := p.routes[key]
+	s.trip(a.endMs)
+	p.observe(a, nil)
+	require.Len(t, s.recent, 4)
+	require.Len(t, s.pairs, 5)
+	a.endMs += 31000
+	for range 3 {
+		_, trial := p.tryAffinity(key, a.endMs)
+		require.NotNil(t, trial)
+		p.observe(a, trial)
+	}
+	require.Len(t, s.recent, 3)
+	require.Len(t, s.pairs, 8)
+	alerts := s.alerts(key, s.recent[2], false, cfg)
+	require.Len(t, alerts, 1)
+	require.Equal(t, ps.PoolLoss, alerts[0].Kind)
+	require.Equal(t, 8, alerts[0].Matched)
+	a.cost = common.GetPointer(0.0)
+	for range 70 {
+		p.observe(a, nil)
+	}
+	require.Len(t, s.pairs, 64)
+	require.True(t, s.alerts(key, s.recent[63], false, cfg)[0].Healthy)
+	a.endMs += rankWindow + 1
+	p.observe(a, nil)
+	require.Empty(t, s.alerts(key, s.recent[63], false, cfg))
+}
+
+func TestHealthPairsOnlyReportedCosts(t *testing.T) {
+	cfg := ps.DefaultPoolAlerts()
+	cfg.Loss = true
+	now := time.Unix(1800000000, 0)
+	store := newAttemptStore(32)
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, OriginModelName: "chat", UsingGroup: "group", IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 11}}
+	for i := range 8 {
+		info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-time.Second), FirstOutput: now.Add(-700 * time.Millisecond), SettledUSD: common.GetPointer(0.1)}
+		if i > 0 {
+			info.UpstreamCostUSD = common.GetPointer(0.12)
+		}
+		store.finish(t.Context(), info, "A", nil, now, nil)
+		key := routeKey{PoolKey{Group: "group", Model: "chat", Stream: true, Protocol: types.RelayFormatClaude}, 11}
+		s := store.pool.routes[key]
+		notice := s.alerts(key, s.recent[len(s.recent)-1], false, cfg)
+		if i == 5 {
+			require.Len(t, notice, 1)
+			assert.Equal(t, ps.PoolLoss, notice[0].Kind)
+			assert.InDelta(t, -0.1, *notice[0].ProfitUSD, 1e-8)
+		} else if i < 5 {
+			assert.Nil(t, notice)
+		}
+	}
+	rows := store.snapshot(now, time.Minute).Rows
+	require.Len(t, rows, 1)
+	r := rows[0]
+	assert.Equal(t, 8, r.Settled)
+	assert.Equal(t, 7, r.Matched)
+	assert.InDelta(t, 0.7, r.MatchedUSD, 1e-8)
+	assert.InDelta(t, -0.2, *r.Margin, 1e-8)
+	assert.Equal(t, int64(300), *r.FirstOutputP95Ms)
+	var f Financials
+	f.add(common.GetPointer(1.0), nil)
+	f.finish()
+	assert.Nil(t, f.ProfitUSD)
+	f.add(common.GetPointer(0.0), common.GetPointer(0.01))
+	f.finish()
+	assert.Nil(t, f.Margin)
+	assert.Equal(t, -0.01, *f.ProfitUSD)
+}
 
 func TestClaudeAttemptsKeepRequestMappingAcrossResolvedVersions(t *testing.T) {
 	now := time.Now()
@@ -31,7 +317,7 @@ func TestClaudeAttemptsKeepRequestMappingAcrossResolvedVersions(t *testing.T) {
 		} else {
 			info.UpstreamModelName = "resolved-version"
 		}
-		store.finish(context.Background(), info, "A", apiErr, now)
+		store.finish(context.Background(), info, "A", apiErr, now, nil)
 	}
 	rows := store.snapshot(now, time.Minute).Rows
 	require.Len(t, rows, 1)
@@ -52,12 +338,12 @@ func TestChannelAttemptsAcrossRetry(t *testing.T) {
 		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 11, UpstreamModelName: "mapped-a"},
 	}
 	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-9 * time.Second), Status: 502}
-	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 502), now.Add(-5*time.Second))
+	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 502), now.Add(-5*time.Second), nil)
 	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: 22, UpstreamModelName: "mapped-b"}
 	info.UsingGroup = "second"
 	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-3 * time.Second), FirstData: now.Add(-2 * time.Second), Status: 200}
-	store.finish(ctx, info, "B", nil, now)
-	store.finish(ctx, info, "B", nil, now) // already consumed
+	store.finish(ctx, info, "B", nil, now, nil)
+	store.finish(ctx, info, "B", nil, now, nil) // already consumed
 	RecordRelayResult(ctx, info, nil)
 
 	result := store.snapshot(now, 15*time.Minute)
@@ -94,17 +380,17 @@ func TestChannelAttemptsExcludeNonTrafficAndExpire(t *testing.T) {
 	store := newAttemptStore(2)
 	ctx := context.Background()
 	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude, OriginModelName: "text", ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 9}}
-	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 500), now) // no network call
+	store.finish(ctx, info, "A", types.InitOpenAIError("server_error", 500), now, nil) // no network call
 	info.IsChannelTest = true
 	info.AttemptTiming.Started = now.Add(-time.Second)
-	store.finish(ctx, info, "A", nil, now)
+	store.finish(ctx, info, "A", nil, now, nil)
 	info.IsChannelTest = false
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	info.AttemptTiming.Started = now.Add(-time.Second)
-	store.finish(canceled, info, "A", nil, now)
+	store.finish(canceled, info, "A", nil, now, nil)
 	info.AttemptTiming.Started = now.Add(-time.Second)
-	store.finish(ctx, info, "A", types.InitOpenAIError("invalid_request_error", 400), now)
+	store.finish(ctx, info, "A", types.InitOpenAIError("invalid_request_error", 400), now, nil)
 	assert.Empty(t, store.snapshot(now, time.Hour).Rows)
 
 	info.IsStream = true
@@ -112,7 +398,7 @@ func TestChannelAttemptsExcludeNonTrafficAndExpire(t *testing.T) {
 	info.StreamStatus.RequireTerminal()
 	info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
 	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-time.Second), Status: 200}
-	store.finish(ctx, info, "A", nil, now)
+	store.finish(ctx, info, "A", nil, now, nil)
 	stream := store.snapshot(now, time.Hour)
 	require.Len(t, stream.Rows, 1)
 	assert.Equal(t, 1, stream.Rows[0].Failures)
@@ -122,7 +408,7 @@ func TestChannelAttemptsExcludeNonTrafficAndExpire(t *testing.T) {
 	info.IsStream = false
 	for _, offset := range []time.Duration{time.Minute, 16 * time.Minute} {
 		info.AttemptTiming.Started = now.Add(offset - time.Second)
-		store.finish(ctx, info, "A", nil, now.Add(offset))
+		store.finish(ctx, info, "A", nil, now.Add(offset), nil)
 	}
 	full := store.snapshot(now.Add(16*time.Minute), time.Hour)
 	require.Len(t, full.Rows, 1)
@@ -478,7 +764,7 @@ func TestChannelHealthSeparatesEmptyAndSuccessfulStreams(t *testing.T) {
 		info.StreamStatus.MarkNoEvent("", 0)
 		assert.Equal(t, OutcomeFailure, ClassifyRelayOutcome(ctx, info, nil))
 		info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-100 * time.Millisecond), Status: 200}
-		store.finish(ctx, info, "A", nil, now)
+		store.finish(ctx, info, "A", nil, now, nil)
 	}
 	failed := store.snapshot(now, time.Hour).Rows
 	require.Len(t, failed, 1)
@@ -486,7 +772,7 @@ func TestChannelHealthSeparatesEmptyAndSuccessfulStreams(t *testing.T) {
 	info.StreamStatus = relaycommon.NewStreamStatus()
 	info.StreamStatus.MarkCompleted()
 	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-10 * time.Second), FirstData: now.Add(-9 * time.Second), Status: 200}
-	store.finish(ctx, info, "A", nil, now)
+	store.finish(ctx, info, "A", nil, now, nil)
 	row := store.snapshot(now, time.Hour).Rows[0]
 	assert.Equal(t, 2, row.Failures)
 	assert.Equal(t, 1, row.Recovered)
@@ -498,7 +784,7 @@ func TestChannelHealthSeparatesEmptyAndSuccessfulStreams(t *testing.T) {
 	info.StreamStatus = relaycommon.NewStreamStatus()
 	info.StreamStatus.MarkFailed("server_error", "", 500)
 	info.AttemptTiming = relaycommon.AttemptTiming{Started: now.Add(-6 * time.Second), FirstData: now.Add(-time.Second), Status: 200}
-	store.finish(ctx, info, "A", nil, now)
+	store.finish(ctx, info, "A", nil, now, nil)
 	row = store.snapshot(now, time.Hour).Rows[0]
 	require.NotNil(t, row.FirstDataP95Ms)
 	assert.Equal(t, 1, row.FirstDataCount)

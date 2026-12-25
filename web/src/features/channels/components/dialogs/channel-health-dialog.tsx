@@ -33,9 +33,44 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatFixedUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { getChannelHealth, type ChannelHealthRow } from '../../api'
+
+type View = 'routes' | 'group' | 'model' | 'channel'
+type Totals = {
+  name: string
+  matched: number
+  settled: number
+  charged: number
+  revenue: number
+  cost: number
+}
+
+function aggregate(rows: ChannelHealthRow[], view: View) {
+  const totals = new Map<string, Totals>()
+  for (const row of rows) {
+    let name = row.model
+    if (view === 'group') name = row.group
+    if (view === 'channel') name = `#${row.channel_id} ${row.channel_name}`
+    const entry = totals.get(name) ?? {
+      name,
+      matched: 0,
+      settled: 0,
+      charged: 0,
+      revenue: 0,
+      cost: 0,
+    }
+    entry.matched += row.matched ?? 0
+    entry.settled += row.settled ?? 0
+    entry.charged += row.charged_usd ?? 0
+    entry.revenue += row.matched_usd ?? 0
+    entry.cost += row.cost_usd ?? 0
+    totals.set(name, entry)
+  }
+  return [...totals.values()].sort((a, b) => b.charged - a.charged)
+}
 
 export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
   const { t, i18n } = useTranslation()
@@ -45,6 +80,23 @@ export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
   const [minutes, setMinutes] = useState(15)
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
+  const [view, setView] = useState<View>('routes')
+  const activeView = props.sensitiveVisible ? view : 'routes'
+  const views: [View, string][] = [
+    ['routes', t('Route health')],
+    ['channel', t('Channel')],
+    ['model', t('Model')],
+    ['group', t('Group')],
+  ]
+  const states = {
+    ready: t('Ranked'),
+    open: t('Circuit open'),
+    recovering: t('Recovery trial'),
+    stale: t('Stale samples'),
+    learning: t('Learning'),
+  }
+  const usd = (v: number) =>
+    formatFixedUSD(v, { digitsLarge: 4, digitsSmall: 6, locale })
   const query = useQuery({
     queryKey: ['channel-health', minutes],
     queryFn: ({ signal }) => getChannelHealth(minutes, signal),
@@ -63,7 +115,9 @@ export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
     return fields.some((value) => value.toLowerCase().includes(term))
   })
   const size = 30
-  const lastPage = Math.max(0, Math.ceil(rows.length / size) - 1)
+  const totals = activeView === 'routes' ? [] : aggregate(rows, activeView)
+  const count = activeView === 'routes' ? rows.length : totals.length
+  const lastPage = Math.max(0, Math.ceil(count / size) - 1)
   const current = Math.min(page, lastPage)
   const date = new Intl.DateTimeFormat(locale, {
     month: 'short',
@@ -71,6 +125,51 @@ export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
     hour: '2-digit',
     minute: '2-digit',
   })
+  const marginBadge = (revenue: number, cost: number, matched: number) => {
+    if (!matched) return '—'
+    const profit = revenue - cost
+    const margin = revenue > 0 ? profit / revenue : null
+    let variant: 'secondary' | 'warning' | 'destructive' = 'secondary'
+    if (profit < 0) variant = 'destructive'
+    else if (margin != null && margin < 0.1) variant = 'warning'
+    return (
+      <Badge variant={variant}>
+        {usd(profit)} · {margin == null ? '—' : `${number(margin * 100)}%`}
+      </Badge>
+    )
+  }
+  const summary: StaticDataTableColumn<Totals>[] = [
+    {
+      id: 'name',
+      header: views.find(([key]) => key === activeView)?.[1],
+      cell: (r) => r.name,
+    },
+    {
+      id: 'charged',
+      header: t('Settled charges'),
+      cell: (r) => (r.settled ? usd(r.charged) : '—'),
+    },
+    {
+      id: 'matched',
+      header: t('Matched / settled'),
+      cell: (r) => `${number(r.matched)} / ${number(r.settled)}`,
+    },
+    {
+      id: 'revenue',
+      header: t('Matched charges'),
+      cell: (r) => (r.matched ? usd(r.revenue) : '—'),
+    },
+    {
+      id: 'cost',
+      header: t('Reported cost'),
+      cell: (r) => (r.matched ? usd(r.cost) : '—'),
+    },
+    {
+      id: 'profit',
+      header: t('Gross profit / margin'),
+      cell: (r) => marginBadge(r.revenue, r.cost, r.matched),
+    },
+  ]
   const columns: StaticDataTableColumn<ChannelHealthRow>[] = [
     {
       id: 'channel',
@@ -95,6 +194,40 @@ export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
       ),
     },
     { id: 'group', header: t('Group'), cell: (row) => row.group },
+    {
+      id: 'status',
+      header: t('Model routing'),
+      cell: (row) => (
+        <div className='flex flex-col items-start gap-1'>
+          <Badge variant={row.circuit === 'open' ? 'destructive' : 'outline'}>
+            {row.circuit ? states[row.circuit] : '—'}
+          </Badge>
+          <span className='text-muted-foreground text-xs'>
+            {row.routing_active ? t('Active') : t('Observe only')}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: 'ttft',
+      header: t('First output P95'),
+      cell: (row) =>
+        row.first_output_p95_ms == null
+          ? '—'
+          : `${number(row.first_output_p95_ms)} ms (${number(row.first_output_count ?? 0)})`,
+    },
+    {
+      id: 'margin',
+      header: t('Gross profit / margin'),
+      cell: (row) =>
+        props.sensitiveVisible
+          ? marginBadge(
+              row.matched_usd ?? 0,
+              row.cost_usd ?? 0,
+              row.matched ?? 0
+            )
+          : '—',
+    },
     {
       id: 'protocol',
       header: t('Protocol'),
@@ -256,19 +389,58 @@ export function ChannelHealthDialog(props: { sensitiveVisible: boolean }) {
               )}
             </p>
           )}
-          <StaticDataTable
-            columns={columns}
-            data={rows.slice(current * size, (current + 1) * size)}
-            emptyContent={t('No data available')}
-            className='overflow-x-auto'
-            tableClassName='whitespace-nowrap'
-          />
+          {props.sensitiveVisible && (
+            <div className='space-y-2'>
+              <div
+                role='group'
+                aria-label={t('Cost breakdown')}
+                className='flex flex-wrap gap-1'
+              >
+                {views.map(([key, label]) => (
+                  <Button
+                    key={key}
+                    size='sm'
+                    variant={activeView === key ? 'default' : 'outline'}
+                    aria-pressed={activeView === key}
+                    onClick={() => {
+                      setView(key)
+                      setPage(0)
+                    }}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Margins use only matched upstream costs. Missing costs are excluded. Routing uses the last 15 minutes.'
+                )}
+              </p>
+            </div>
+          )}
+          {activeView === 'routes' ? (
+            <StaticDataTable
+              columns={columns}
+              data={rows.slice(current * size, (current + 1) * size)}
+              emptyContent={t('No data available')}
+              className='overflow-x-auto'
+              tableClassName='whitespace-nowrap'
+            />
+          ) : (
+            <StaticDataTable
+              columns={summary}
+              data={totals.slice(current * size, (current + 1) * size)}
+              emptyContent={t('No data available')}
+              className='overflow-x-auto'
+              tableClassName='whitespace-nowrap'
+            />
+          )}
           <div className='text-muted-foreground flex flex-wrap items-center gap-2 text-xs'>
             <span>
               {t('Last updated')} · {date.format(data.as_of * 1000)}
             </span>
             <span>
-              {t('Total')} · {number(rows.length)}
+              {t('Total')} · {number(count)}
             </span>
             {lastPage > 0 && (
               <div className='ms-auto flex items-center gap-2'>
