@@ -29,27 +29,27 @@
 1. **准备机器人**。如资源告警已有合适的机器人和群，可直接复用。新建时用 Telegram 官方 [@BotFather](https://t.me/BotFather) 的 `/newbot`，把机器人加入私有运维群并允许发消息。在群内向机器人发命令，从自有机器人接收的事件读取 `message.chat.id`，超级群通常以 `-100` 开头。保留现有回调。只在受信任的后台填 Token，避免粘贴到聊天、文档或截图。
 2. **独立启用**。打开[性能设置](https://tokenaigate.com/system-settings/operations/performance)，先核对 Telegram 机器人 Token 和 Chat ID，再打开“启用 Telegram 渠道告警”，保存并刷新回读。配置键 `performance_setting.channel_alert_enabled` 默认关闭。无需打开资源告警、性能保护或自动禁用。两个 Telegram 开关共享机器人和接收群，改动接收群也会改变资源告警的去向。保留 Root 原有邮件、Webhook、Bark 或 Gotify 配置。若原 Webhook 已向同一群转发，请先排除重复通知。
 3. **核对范围**。经用户同意可点击“发送测试告警”验证群连接。事件验证在测试环境进行，使用测试渠道触发一次自动禁用和一次恢复，核对群消息中的渠道编号、名称、时间和原因。检查重复状态、仅部分 Key 失效、写入失败均不触发群消息。不要为验证故意停用生产渠道。关闭渠道告警开关可单独停止新消息，不影响 Root 原通知。
-4. **排障**。先确认整条渠道确实发生自动禁用或恢复，再查服务端日志中的发送失败或队列已满。单次请求失败、手动改状态、每轮巡检完成均不单独触发此功能。消息仅带 HTTP 状态码、余额不足或通用原因，不转发上游原始错误。单实例异步队列容量 128，失败无自动重发，重启可能丢失待发消息。模型级成功率、首帧延迟、独立上游不足和池耗尽告警仍待开发。
+4. **排障**。先确认整条渠道确实发生自动禁用或恢复，再查服务端日志中的发送失败或队列已满。单次请求失败、手动改状态、每轮巡检完成均不单独触发此功能。消息仅带 HTTP 状态码、余额不足或通用原因，不转发上游原始错误。单实例内存队列容量 2048，等待 0.5 秒合并最多 8 条变更。网络异常、限流和服务器临时错误最多重试 2 次，重试前重新核对开关和目标群。队列溢出时记录日志并在后续消息中提示。管理员可通过 GET /api/performance/stats 的 channel_alerts 查看待发、溢出、失败、重试与合并数量。重启可能丢失待发消息，网络超时后重发可能出现重复。自动恢复在事务内确认渠道仍为自动禁用，保留人工停用。模型级成功率、首帧延迟、独立上游不足和池耗尽告警仍待开发。
 
 [渠道状态写入](../../model/channel.go) · [自动停用和恢复](../../service/channel.go) · [Telegram 发送](../../service/system_metric_alert.go) · [设置页](../../web/src/features/system-settings/maintenance/performance-section.tsx)
 
 ## 同批发布的第三方登录改动
 
-Telegram、OAuth 和微信授权成功后，新用户在允许注册时直接建号登录，已绑定用户进入原账号。已启用的二次验证继续生效，原有密码保留。无密码账号如需增加密码，可在账户安全设置中操作。已撤掉两个旧的补密码接口，升级前打开的旧表单需刷新并重新授权。登录机器人和运维告警机器人配置独立。
+Telegram、OAuth 和微信授权成功后，新用户在允许注册时直接建号登录，已绑定用户进入原账号。已启用的二次验证继续生效，原有密码保留。无密码账号如需增加密码，可在账户安全设置中操作。仅绑定微信的用户可用已绑定微信的全新验证码验证身份，已启用的验证器或通行密钥仍按原规则验证。已撤掉两个旧的补密码接口，升级前打开的旧表单需刷新并重新授权。登录机器人和运维告警机器人配置独立。
 
 ## 本地验证记录
 
 - 以 [OWASP ASVS 5.0.0](https://github.com/OWASP/ASVS/releases/tag/v5.0.0_release) V6.5.1、V6.5.5 及 [Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)、[Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)、[OAuth2](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)、[MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) 指南为参考。回归覆盖无密码注册、再次登录、重复回调、注册关闭、登录挑战过期或重复使用、已有验证器与通行密钥、验证期间移除登录提供方。未进行全面合规审计或真实 Telegram 联调。
 - 在隔离测试库按 `sqlite`、`mysql`、`postgres` 分别设置 `TEST_SECURITY_DIALECT` 和 `TEST_TASK_DB_DIALECT`，后两种使用专用 `TEST_MYSQL_DSN` 和 `TEST_POSTGRES_DSN`。SQLite 3.50.4、MySQL 8.0.41、PostgreSQL 16.16 均通过第三方注册与渠道状态用例。不要用生产数据库运行测试。
-- 前端认证和性能设置 13 个测试文件、108 个用例通过。类型检查和变更文件 lint 通过。告警使用模拟发送端，未向真实群发送消息。
+- 前端认证、账户安全和性能设置 20 个测试文件、172 个用例通过。类型检查和变更文件 lint 通过。告警使用模拟发送端，未向真实群发送消息。
 
 ```text
-go test ./controller -count=1 -v -run 'Test(TelegramOAuthLoginAndRegistration|TelegramOAuthRegistrationHonorsGlobalSwitch|WeChatRegistrationDoesNotRequireSeparateRegionConfirmation|OAuthRegistrationPersistsInviter|PasswordlessOAuthLoginRequiresExistingFactor|OAuthLoginLegacyGitHubBindingRequiresAccountEvidence|SecurityLoginRejectsChangedOrExpiredAuthorization/provider_removed)'
+go test ./controller -count=1 -v -run 'Test(WeChatReverification|TelegramOAuthLoginAndRegistration|TelegramOAuthRegistrationHonorsGlobalSwitch|WeChatRegistrationDoesNotRequireSeparateRegionConfirmation|OAuthRegistrationPersistsInviter|PasswordlessOAuthLoginRequiresExistingFactor|OAuthLoginLegacyGitHubBindingRequiresAccountEvidence|SecurityLoginRejectsChangedOrExpiredAuthorization/provider_removed)'
 go test ./model -count=1 -run 'TestBatchSetChannelTagDatabaseMatrix|TestChannelStatusTransitionDatabaseMatrix' -v
 go test ./controller ./model ./service ./router ./common -run 'OAuth|WeChat|Telegram|LoginVerification|LegacyGitHub|SecurityLogin|ChannelAlert|UpdateChannelStatus|ChannelStatusTransition|SystemMetricAlert|PerformanceOption|LogText' -count=1
 go test ./router -count=1
 cd web
-node node_modules/vitest/vitest.mjs run src/features/auth src/features/system-settings/maintenance/__tests__/performance-settings.test.tsx
+node node_modules/vitest/vitest.mjs run src/features/auth src/features/security src/features/system-settings/maintenance/__tests__/performance-settings.test.tsx
 ```
 
 ## 浏览器操作清单
