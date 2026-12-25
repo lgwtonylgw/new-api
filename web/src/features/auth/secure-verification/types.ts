@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { AuthBundle } from '@/stores/auth-store'
 
 export type VerificationMethod =
+  | 'wechat'
   | '2fa'
   | 'passkey'
   | 'password'
@@ -117,6 +118,7 @@ export interface VerificationRequirements {
 }
 
 export type VerificationInput =
+  | { method: 'wechat'; code: string }
   | { method: '2fa'; code: string }
   | { method: 'password'; password: string }
   | { method: 'passkey'; rpID?: string }
@@ -145,19 +147,7 @@ export interface RequestLoginVerificationOptions {
 export type VerificationRequest =
   | RequestVerificationOptions
   | RequestLoginVerificationOptions
-export interface OAuthRegistrationChallenge {
-  require_registration: true
-  existing_user?: boolean
-  flow_token: string
-  expires_at: number
-  provider_name: string
-  username: string
-  email: string
-}
-
-export type LoginVerificationResult = AuthBundle | OAuthRegistrationChallenge
-
-export type LoginResult = LoginVerificationResult | LoginChallenge
+export type LoginResult = AuthBundle | LoginChallenge
 
 export type SecureVerificationState =
   | { phase: 'idle' }

@@ -84,6 +84,7 @@ const perfSchema = z.object({
     monitor_memory_threshold: z.coerce.number().min(0).max(100),
     monitor_disk_threshold: z.coerce.number().min(0).max(100),
     monitor_alert_enabled: z.boolean(),
+    channel_alert_enabled: z.boolean(),
     monitor_telegram_bot_token: z.string(),
     monitor_telegram_chat_id: z.string(),
   }),
@@ -102,6 +103,7 @@ type FlatPerfDefaults = {
   'performance_setting.monitor_memory_threshold': number
   'performance_setting.monitor_disk_threshold': number
   'performance_setting.monitor_alert_enabled': boolean
+  'performance_setting.channel_alert_enabled': boolean
   'performance_setting.monitor_telegram_bot_token': string
   'performance_setting.monitor_telegram_chat_id': string
 }
@@ -123,6 +125,8 @@ const buildFormDefaults = (defaults: FlatPerfDefaults): PerfFormInput => ({
       defaults['performance_setting.monitor_disk_threshold'],
     monitor_alert_enabled:
       defaults['performance_setting.monitor_alert_enabled'],
+    channel_alert_enabled:
+      defaults['performance_setting.channel_alert_enabled'],
     monitor_telegram_bot_token:
       defaults['performance_setting.monitor_telegram_bot_token'] ?? '',
     monitor_telegram_chat_id:
@@ -149,6 +153,8 @@ const normalizeFormValues = (values: PerfFormValues): FlatPerfDefaults => ({
     values.performance_setting.monitor_disk_threshold,
   'performance_setting.monitor_alert_enabled':
     values.performance_setting.monitor_alert_enabled,
+  'performance_setting.channel_alert_enabled':
+    values.performance_setting.channel_alert_enabled,
   'performance_setting.monitor_telegram_bot_token':
     values.performance_setting.monitor_telegram_bot_token.trim(),
   'performance_setting.monitor_telegram_chat_id':
@@ -606,65 +612,83 @@ export function PerformanceSection(props: Props) {
             />
           </div>
 
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto] lg:items-end'>
-            <FormField
-              control={form.control}
-              name='performance_setting.monitor_alert_enabled'
-              render={({ field }) => (
-                <SettingsSwitchItem>
-                  <SettingsSwitchContent>
-                    <FormLabel>{t('Enable Telegram Alerts')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Alert after 3 consecutive samples exceed a threshold'
-                      )}
-                    </FormDescription>
-                  </SettingsSwitchContent>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={(checked) => {
-                        const botToken = form
-                          .getValues(
+          <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+            {(
+              [
+                {
+                  name: 'performance_setting.monitor_alert_enabled',
+                  title: t('Enable Telegram Alerts'),
+                  description: t(
+                    'Alert after 3 consecutive samples exceed a threshold'
+                  ),
+                },
+                {
+                  name: 'performance_setting.channel_alert_enabled',
+                  title: t('Enable Telegram channel alerts'),
+                  description: t(
+                    'Notify the same Telegram chat when a channel is automatically disabled or restored. Root notifications stay unchanged.'
+                  ),
+                },
+              ] as const
+            ).map((option) => (
+              <FormField
+                control={form.control}
+                name={option.name}
+                key={option.name}
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{option.title}</FormLabel>
+                      <FormDescription>{option.description}</FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={(checked) => {
+                          const botToken = form
+                            .getValues(
+                              'performance_setting.monitor_telegram_bot_token'
+                            )
+                            .trim()
+                          const chatId = form
+                            .getValues(
+                              'performance_setting.monitor_telegram_chat_id'
+                            )
+                            .trim()
+                          if (checked && !botToken) {
+                            form.setError(
+                              'performance_setting.monitor_telegram_bot_token',
+                              {
+                                message: t('Enter a Telegram bot token first'),
+                              }
+                            )
+                            return
+                          }
+                          if (checked && !chatId) {
+                            form.setError(
+                              'performance_setting.monitor_telegram_chat_id',
+                              {
+                                message: t('Enter a Telegram chat ID first'),
+                              }
+                            )
+                            return
+                          }
+                          form.clearErrors(
                             'performance_setting.monitor_telegram_bot_token'
                           )
-                          .trim()
-                        const chatId = form
-                          .getValues(
+                          form.clearErrors(
                             'performance_setting.monitor_telegram_chat_id'
                           )
-                          .trim()
-                        if (checked && !botToken) {
-                          form.setError(
-                            'performance_setting.monitor_telegram_bot_token',
-                            {
-                              message: t('Enter a Telegram bot token first'),
-                            }
-                          )
-                          return
-                        }
-                        if (checked && !chatId) {
-                          form.setError(
-                            'performance_setting.monitor_telegram_chat_id',
-                            {
-                              message: t('Enter a Telegram chat ID first'),
-                            }
-                          )
-                          return
-                        }
-                        form.clearErrors(
-                          'performance_setting.monitor_telegram_bot_token'
-                        )
-                        form.clearErrors(
-                          'performance_setting.monitor_telegram_chat_id'
-                        )
-                        field.onChange(checked)
-                      }}
-                    />
-                  </FormControl>
-                </SettingsSwitchItem>
-              )}
-            />
+                          field.onChange(checked)
+                        }}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            ))}
+          </div>
+          <div className='grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] md:items-end'>
             <FormField
               control={form.control}
               name='performance_setting.monitor_telegram_bot_token'

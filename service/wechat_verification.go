@@ -25,13 +25,62 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/go-redis/redis/v8"
 )
+
+type wechatLoginResponse struct {
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+	Data    string `json:"data"`
+}
+
+// ResolveWeChatCode consumes a one-time code for login, binding or re-verification.
+func ResolveWeChatCode(code string) (string, error) {
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 128 {
+		return "", common.NewMessage("Invalid parameters")
+	}
+	if common.WeChatAuthMode == "builtin" {
+		wechatID, err := ConsumeWeChatVerificationCode(context.Background(), code)
+		if err != nil {
+			return "", common.NewMessage("Verification code is incorrect or has expired")
+		}
+		return wechatID, nil
+	}
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/wechat/user?code=%s", common.WeChatServerAddress, url.QueryEscape(code)), nil)
+	if err != nil {
+		return "", ErrWeChatVerificationCodeInvalid
+	}
+	req.Header.Set("Authorization", common.WeChatServerToken)
+	client := http.Client{
+		Timeout:       5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	httpResponse, err := client.Do(req)
+	if err != nil {
+		return "", ErrWeChatVerificationCodeInvalid
+	}
+	defer httpResponse.Body.Close()
+	var res wechatLoginResponse
+	if httpResponse.StatusCode != http.StatusOK || common.DecodeJson(httpResponse.Body, &res) != nil || !res.Success || strings.TrimSpace(res.Data) == "" {
+		return "", ErrWeChatVerificationCodeInvalid
+	}
+	// External servers may return the same result twice. Record only the
+	// assertion hash, shared by all application nodes and all three operations.
+	if err := model.ClaimExternalAuthAssertion("wechat_code", res.Data+"\x00"+code, time.Now().Add(10*time.Minute)); err != nil {
+		return "", ErrWeChatVerificationCodeInvalid
+	}
+	return res.Data, nil
+}
 
 const (
 	wechatVerificationCodeTTL = 3 * time.Minute

@@ -1,4 +1,6 @@
 {
+  "failed to send Telegram channel alert: channel_id=%d, error=%v": "发送 Telegram 渠道告警失败，渠道 ID=%d，错误=%v",
+  "Telegram channel alert queue full: dropped=%d": "Telegram 渠道告警队列已满，累计丢弃 %d 条",
   "%d quota points": "%d 点额度",
   "%s after refresh: %s": "%s（刷新凭证后重试）: %s",
   "%s failed: %s": "%s 构建失败，%s",

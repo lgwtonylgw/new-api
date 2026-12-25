@@ -776,6 +776,17 @@ func hasEnabledMultiKey(keys []string, statusList map[int]int) bool {
 }
 
 func UpdateChannelStatus(channelId int, usingKey string, status int, reason string) bool {
+	updated, _ := updateChannelStatus(channelId, usingKey, status, reason, false)
+	return updated
+}
+
+// UpdateChannelStatusWithTransition distinguishes a committed channel transition
+// from a key-only update using the same locked row as the status write.
+func UpdateChannelStatusWithTransition(channelId int, usingKey string, status int, reason string) (updated, transitioned bool) {
+	return updateChannelStatus(channelId, usingKey, status, reason, status == common.ChannelStatusEnabled)
+}
+
+func updateChannelStatus(channelId int, usingKey string, status int, reason string, autoRecovery bool) (updated, transitioned bool) {
 	if common.MemoryCacheEnabled {
 		channelStatusLock.Lock()
 		defer channelStatusLock.Unlock()
@@ -789,14 +800,17 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	defer pollingLock.Unlock()
 
 	var channel Channel
-	changed := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		// Lock the database row as well as the process-local polling state.
 		// SQLite serializes writes and rejects a conflicting transaction.
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&channel, channelId).Error; err != nil {
+		if err := lockForUpdate(tx).First(&channel, channelId).Error; err != nil {
 			return err
 		}
 		beforeStatus := channel.Status
+		// A probe can finish after an operator has manually disabled this row.
+		if autoRecovery && beforeStatus != common.ChannelStatusAutoDisabled {
+			return nil
+		}
 		// Another node may have disabled the channel after this node cached it.
 		if status == common.ChannelStatusAutoDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
 			return nil
@@ -834,22 +848,23 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 				return err
 			}
 		}
-		changed = true
+		updated = true
+		transitioned = beforeStatus != channel.Status && channel.Status == status
 		return nil
 	})
 	if err != nil {
 		common.SysLog(common.LogText("failed to update channel status: channel_id=%d, status=%d, error=%v", channelId, status, err))
-		return false
+		return false, false
 	}
-	if !changed {
-		return false
+	if !updated {
+		return false, false
 	}
 	if common.MemoryCacheEnabled {
 		CacheUpdateChannel(&channel)
 		CacheUpdateChannelStatus(channelId, channel.Status)
 	}
 	PublishConfigChange(ConfigTopicChannels)
-	return true
+	return true, transitioned
 }
 
 func EnableChannelByTag(tag string) error {

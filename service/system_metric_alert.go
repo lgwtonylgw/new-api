@@ -34,7 +34,17 @@ type telegramMessagePayload struct {
 	Text   string `json:"text"`
 }
 
+type telegramTemporaryError struct {
+	message    string
+	retryAfter time.Duration
+}
+
+func (e *telegramTemporaryError) Error() string { return e.message }
+
 type telegramAPIResponse struct {
+	Parameters struct {
+		RetryAfter int `json:"retry_after"`
+	} `json:"parameters"`
 	OK          bool   `json:"ok"`
 	ErrorCode   int    `json:"error_code"`
 	Description string `json:"description"`
@@ -219,7 +229,7 @@ func SendSystemMetricTestAlert(botToken string, chatID string) error {
 		nodeName = "current-node"
 	}
 	message := fmt.Sprintf(
-		"Token AI Gate 测试告警\n节点：%s\n每分钟资源监控通知连接正常。\n时间：%s",
+		"Token AI Gate 测试告警\n节点：%s\nTelegram 告警通道连接正常。\n时间：%s",
 		nodeName,
 		time.Now().Format("2006-01-02 15:04:05 MST"),
 	)
@@ -270,16 +280,21 @@ func sendTelegramText(botToken string, chatID string, message string) (sendErr e
 		resp, err = GetHttpClient().Do(req)
 	}
 	if err != nil {
-		return fmt.Errorf("send Telegram alert: %w", err)
+		return &telegramTemporaryError{message: "Telegram transport failed"}
 	}
 	defer resp.Body.Close()
 	responseBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if readErr != nil {
-		return fmt.Errorf("read Telegram alert response: %w", readErr)
+		return &telegramTemporaryError{message: "Telegram response interrupted"}
 	}
 
 	var result telegramAPIResponse
-	if err := common.Unmarshal(responseBody, &result); err != nil {
+	decodeErr := common.Unmarshal(responseBody, &result)
+	if resp.StatusCode == 429 || resp.StatusCode == 408 || resp.StatusCode >= 500 || result.ErrorCode == 429 || result.ErrorCode >= 500 {
+		wait, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return &telegramTemporaryError{message: fmt.Sprintf("Telegram unavailable: HTTP %d, error_code=%d", resp.StatusCode, result.ErrorCode), retryAfter: time.Duration(min(300, max(0, wait, result.Parameters.RetryAfter))) * time.Second}
+	}
+	if err := decodeErr; err != nil {
 		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 			return fmt.Errorf("Telegram alert returned HTTP %d", resp.StatusCode)
 		}

@@ -146,18 +146,12 @@ func LoginPasskeyFinish(c *gin.Context) {
 }
 
 func completeVerifiedLoginResponse(c *gin.Context, result *service.LoginVerificationResult, method string) {
-	var userID int
-	if result.PasswordSetup != nil {
-		userID = result.PasswordSetup.UserID
-	} else {
-		identity, err := service.ParseAccessToken(result.Bundle.AccessToken)
-		if err != nil {
-			writeAuthSessionError(c, err)
-			return
-		}
-		userID = identity.UserID
+	identity, err := service.ParseAccessToken(result.Bundle.AccessToken)
+	if err != nil {
+		writeAuthSessionError(c, err)
+		return
 	}
-	user, err := model.GetSelfUserById(userID)
+	user, err := model.GetSelfUserById(identity.UserID)
 	if err != nil {
 		writeAuthSessionError(c, err)
 		return
@@ -170,11 +164,6 @@ func completeVerifiedLoginResponse(c *gin.Context, result *service.LoginVerifica
 			"legacy_id": migration.LegacyID, "provider_user_id": migration.GitHubID,
 			"verification_method": method, "notification_failed": notificationFailed,
 		})
-	}
-	if result.PasswordSetup != nil {
-		setAuthNoStore(c)
-		common.ApiSuccess(c, result.PasswordSetup)
-		return
 	}
 	writeLoginResponse(c, user, result.Bundle)
 }

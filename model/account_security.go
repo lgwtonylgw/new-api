@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -15,51 +14,6 @@ var (
 	ErrAccountBindingChanged  = errors.New("Account bindings have changed. Start this operation again.")
 	ErrCannotDeleteRootUser   = errors.New("The root account cannot be deleted.")
 )
-
-// SetInitialPasswordFromAuthFlow consumes an authorized first-password grant
-// and checks credential state under the same lock as the password update.
-func SetInitialPasswordFromAuthFlow(token string, match AuthFlowMatch, expectedAuthVersion int64, password string) (*User, error) {
-	if match.UserId <= 0 || expectedAuthVersion <= 0 {
-		return nil, ErrAuthFlowInvalid
-	}
-	hash, err := common.HashAccountPassword(password)
-	if err != nil {
-		return nil, err
-	}
-	var user User
-	_, err = ConsumeAuthFlowWithAction(token, match, func(tx *gorm.DB, _ *AuthFlow) error {
-		if err := lockForUpdate(tx).First(&user, match.UserId).Error; err != nil {
-			return err
-		}
-		if user.Status != common.UserStatusEnabled || user.AuthVersion != expectedAuthVersion {
-			return ErrAuthFlowInvalid
-		}
-		if user.Password != "" {
-			return ErrAccountPasswordState
-		}
-		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
-			return err
-		}
-		now := time.Now().Unix()
-		if err := tx.Model(&UserSession{}).
-			Where("user_id = ? AND status = ?", user.Id, UserSessionStatusActive).
-			Updates(map[string]any{
-				"status":         UserSessionStatusRevoked,
-				"revoked_at":     now,
-				"revoked_reason": "user_security_changed",
-			}).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update("password", hash).Error; err != nil {
-			return err
-		}
-		return tx.First(&user, user.Id).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &user, nil
-}
 
 // ChangeUserPassword rechecks the authorized session, password state and current
 // password under the same user lock as the credential update. Only self-profile

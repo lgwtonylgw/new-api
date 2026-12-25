@@ -1,13 +1,8 @@
 package controller
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
@@ -18,58 +13,13 @@ import (
 	"gorm.io/gorm"
 )
 
-type wechatLoginResponse struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Data    string `json:"data"`
-}
-
-func getWeChatIdByCode(code string) (string, error) {
-	code = strings.TrimSpace(code)
-	if code == "" {
-		return "", common.NewMessage("Invalid parameters")
-	}
-	if common.WeChatAuthMode == "builtin" {
-		wechatID, err := service.ConsumeWeChatVerificationCode(context.Background(), code)
-		if err != nil {
-			return "", common.NewMessage("Verification code is incorrect or has expired")
-		}
-		return wechatID, nil
-	}
-	req, err := http.NewRequest("GET", fmt.Sprintf("%s/api/wechat/user?code=%s", common.WeChatServerAddress, url.QueryEscape(code)), nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", common.WeChatServerToken)
-	client := http.Client{
-		Timeout: 5 * time.Second,
-	}
-	httpResponse, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer httpResponse.Body.Close()
-	var res wechatLoginResponse
-	err = common.DecodeJson(httpResponse.Body, &res)
-	if err != nil {
-		return "", err
-	}
-	if !res.Success {
-		return "", errors.New(res.Message)
-	}
-	if res.Data == "" {
-		return "", common.NewMessage("Verification code is incorrect or has expired")
-	}
-	return res.Data, nil
-}
-
 func WeChatAuth(c *gin.Context) {
 	if !common.WeChatAuthEnabled {
 		common.ApiErrorT(c, "{{provider}} login and registration has not been enabled by administrator", providerParams("WeChat"))
 		return
 	}
 	code := c.Query("code")
-	wechatId, err := getWeChatIdByCode(code)
+	wechatId, err := service.ResolveWeChatCode(code)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -97,15 +47,13 @@ func WeChatAuth(c *gin.Context) {
 			user.DisplayName = "WeChat User"
 			user.Role = common.RoleCommonUser
 			user.Status = common.UserStatusEnabled
-			if common.PasswordLoginEnabled {
-				startOAuthRegistration(c, "wechat", "WeChat", wechatId, &user)
+			if err := model.DB.Transaction(func(tx *gorm.DB) error {
+				return createOAuthUserWithTx(tx, nil, wechatId, &user)
+			}); err != nil {
+				writeSecurityOperationError(c, err)
 				return
 			}
-
-			if err := user.Insert(0); err != nil {
-				common.ApiError(c, err)
-				return
-			}
+			user.FinalizeOAuthUserCreation(0)
 		} else {
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
 			return
@@ -114,10 +62,6 @@ func WeChatAuth(c *gin.Context) {
 
 	if user.Status != common.UserStatusEnabled {
 		common.ApiErrorT(c, "User has been banned")
-		return
-	}
-	if user.Id > 0 && user.Password == "" && common.PasswordLoginEnabled {
-		startOAuthPasswordSetup(c, "wechat", &user, nil)
 		return
 	}
 	setupLogin(&user, nil, c)
@@ -155,7 +99,7 @@ func WeChatBind(c *gin.Context) {
 	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeAccountBind, Context: context}) == nil {
 		return
 	}
-	wechatId, err := getWeChatIdByCode(code)
+	wechatId, err := service.ResolveWeChatCode(code)
 	if err != nil {
 		common.ApiError(c, err)
 		return

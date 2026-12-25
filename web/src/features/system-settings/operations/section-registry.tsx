@@ -131,6 +131,8 @@ const OPERATIONS_SECTIONS = [
             settings['performance_setting.monitor_disk_threshold'] ?? 95,
           'performance_setting.monitor_alert_enabled':
             settings['performance_setting.monitor_alert_enabled'] ?? false,
+          'performance_setting.channel_alert_enabled':
+            settings['performance_setting.channel_alert_enabled'] ?? false,
           'performance_setting.monitor_telegram_bot_token':
             settings['performance_setting.monitor_telegram_bot_token'] ?? '',
           'performance_setting.monitor_telegram_chat_id':

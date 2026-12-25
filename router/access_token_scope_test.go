@@ -67,8 +67,6 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/oauth/wechat",
 	"GET /api/wechat/callback",
 	"POST /api/wechat/callback",
-	"POST /api/oauth/registration/complete",
-	"POST /api/oauth/password/complete",
 	"GET /api/oauth/telegram/login",
 	"GET /api/oauth/telegram/bind/:flow_token",
 

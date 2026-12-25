@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -207,6 +208,8 @@ func loadOptionsFromDatabase() {
 	}
 }
 
+var performanceOptionMutex sync.Mutex
+
 func ReloadOptionsFromDatabase() error {
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
@@ -217,12 +220,19 @@ func ReloadOptionsFromDatabase() error {
 	}()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
+	performanceOptionMutex.Lock()
+	defer performanceOptionMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
 	}
 	passkeyOptions := make(map[string]string)
+	performanceValues := make(map[string]string)
 	for _, option := range options {
+		if key, ok := strings.CutPrefix(option.Key, "performance_setting."); ok {
+			performanceValues[key] = option.Value
+			continue
+		}
 		if option.Key == requiredEmailVerificationMigrationKey {
 			continue
 		}
@@ -234,6 +244,9 @@ func ReloadOptionsFromDatabase() error {
 		if err != nil {
 			common.SysLog(common.LogText("failed to update option map: %s", err.Error()))
 		}
+	}
+	if err := publishPerformanceOptions(performanceValues); err != nil {
+		return err
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
 	InvalidatePricingCache()
@@ -283,7 +296,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == operation_setting.ModelSquareOrderOptionKey {
+	if key == operation_setting.ModelSquareOrderOptionKey || strings.HasPrefix(key, "performance_setting.") {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -359,6 +372,13 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 
+	for key := range values {
+		if strings.HasPrefix(key, "performance_setting.") {
+			performanceOptionMutex.Lock()
+			defer performanceOptionMutex.Unlock()
+			break
+		}
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		for k, v := range values {
 			option := Option{Key: k}
@@ -386,18 +406,27 @@ func UpdateOptionsBulk(values map[string]string) error {
 			return err
 		}
 	}
-	if len(performanceValues) > 0 {
-		common.OptionMapRWMutex.Lock()
-		for configKey, value := range performanceValues {
-			common.OptionMap["performance_setting."+configKey] = value
-		}
-		common.OptionMapRWMutex.Unlock()
-		if err := performance_setting.UpdateFromMap(performanceValues); err != nil {
-			return err
-		}
+	if err := publishPerformanceOptions(performanceValues); err != nil {
+		return err
 	}
 	if policySnapshot != nil {
 		requestPolicySnapshot.Store(policySnapshot)
+	}
+	return nil
+}
+
+// Both reload and save publish one snapshot for the flags, bot and destination.
+func publishPerformanceOptions(values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	common.OptionMapRWMutex.Lock()
+	defer common.OptionMapRWMutex.Unlock()
+	if err := performance_setting.UpdateFromMap(values); err != nil {
+		return err
+	}
+	for key, value := range values {
+		common.OptionMap["performance_setting."+key] = value
 	}
 	return nil
 }

@@ -47,8 +47,9 @@ func TestUpdateChannelStatusPersistsMultiKeyState(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&channel).Error)
 
-	changed := UpdateChannelStatus(channel.Id, "key-a", common.ChannelStatusAutoDisabled, "provider rejected key")
+	changed, transitioned := UpdateChannelStatusWithTransition(channel.Id, "key-a", common.ChannelStatusAutoDisabled, "provider rejected key")
 	require.True(t, changed)
+	assert.False(t, transitioned)
 
 	var stored Channel
 	require.NoError(t, DB.First(&stored, channel.Id).Error)
@@ -89,7 +90,9 @@ func TestUpdateChannelStatusRollsBackWhenAbilitiesFail(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { DB.Callback().Update().Remove(callback) })
-	require.False(t, UpdateChannelStatus(channel.Id, "", common.ChannelStatusAutoDisabled, "upstream failed"))
+	updated, transitioned := UpdateChannelStatusWithTransition(channel.Id, "", common.ChannelStatusAutoDisabled, "upstream failed")
+	require.False(t, updated)
+	assert.False(t, transitioned)
 	stored, err := GetChannelById(channel.Id, true)
 	require.NoError(t, err)
 	assert.Equal(t, common.ChannelStatusEnabled, stored.Status)
@@ -208,7 +211,37 @@ func TestAutoDisableKeepsManualDisable(t *testing.T) {
 	}
 }
 
-func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
+func TestChannelStatusTransitionDatabaseMatrix(t *testing.T) {
+	withChannelStatusDatabases(t, func(t *testing.T, db *gorm.DB) {
+		channel := Channel{Name: "status-alert", Status: common.ChannelStatusEnabled, Models: "m", Group: "default", Key: "first\nsecond", ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeySize: 2}}
+		require.NoError(t, db.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(db))
+		_, transitioned := UpdateChannelStatusWithTransition(channel.Id, "first", common.ChannelStatusAutoDisabled, "partial")
+		assert.False(t, transitioned)
+		for _, status := range []int{common.ChannelStatusAutoDisabled, common.ChannelStatusEnabled} {
+			updated, transitioned := UpdateChannelStatusWithTransition(channel.Id, "second", status, "test")
+			require.True(t, updated)
+			assert.True(t, transitioned)
+			_, repeated := UpdateChannelStatusWithTransition(channel.Id, "second", status, "repeat")
+			assert.False(t, repeated)
+		}
+		require.True(t, UpdateChannelStatus(channel.Id, "", common.ChannelStatusAutoDisabled, "test"))
+		require.True(t, UpdateChannelStatus(channel.Id, "", common.ChannelStatusManuallyDisabled, "manual"))
+		updated, recovered := UpdateChannelStatusWithTransition(channel.Id, "first", common.ChannelStatusEnabled, "")
+		assert.False(t, updated)
+		assert.False(t, recovered)
+		var stored Channel
+		require.NoError(t, db.First(&stored, channel.Id).Error)
+		assert.Equal(t, common.ChannelStatusManuallyDisabled, stored.Status)
+		assert.Equal(t, "manual", stored.GetOtherInfo()["status_reason"])
+		var enabled int64
+		require.NoError(t, db.Model(&Ability{}).Where("channel_id = ? AND enabled = ?", channel.Id, true).Count(&enabled).Error)
+		assert.Zero(t, enabled)
+		require.True(t, UpdateChannelStatus(channel.Id, "", common.ChannelStatusEnabled, "manual"))
+	})
+}
+
+func withChannelStatusDatabases(t *testing.T, run func(*testing.T, *gorm.DB)) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			var driver gorm.Dialector
@@ -253,51 +286,57 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("database version: %s", version)
 
-			oldTag, newTag := "old-tag", "new-tag"
-			priority, weight := int64(7), uint(23)
-			channels := []Channel{
-				{Name: "enabled", Status: common.ChannelStatusEnabled},
-				{Name: "disabled", Status: common.ChannelStatusAutoDisabled},
-				{Name: "unselected", Status: common.ChannelStatusEnabled},
-			}
-			for i := range channels {
-				channel := &channels[i]
-				channel.Models, channel.Group = "model-a,model-b", "default,second"
-				channel.Tag, channel.Priority, channel.Weight = &oldTag, &priority, &weight
-				require.NoError(t, db.Create(channel).Error)
-				require.NoError(t, channel.AddAbilities(db))
-			}
-			ids := []int{channels[0].Id, channels[1].Id}
-			for _, tc := range []struct {
-				name string
-				tag  *string
-			}{
-				{name: "set", tag: &newTag},
-				{name: "clear", tag: nil},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					require.NoError(t, BatchSetChannelTag(ids, tc.tag))
-					for i, channel := range channels {
-						wantTag := tc.tag
-						if i == 2 {
-							wantTag = &oldTag
-						}
-						var stored Channel
-						require.NoError(t, db.First(&stored, channel.Id).Error)
-						assert.Equal(t, wantTag, stored.Tag, channel.Name)
-						assert.Equal(t, channel.Status, stored.Status, channel.Name)
-						var abilities []Ability
-						require.NoError(t, db.Where("channel_id = ?", channel.Id).Find(&abilities).Error)
-						require.Len(t, abilities, 4)
-						for _, ability := range abilities {
-							assert.Equal(t, wantTag, ability.Tag, channel.Name)
-							assert.Equal(t, channel.Status == common.ChannelStatusEnabled, ability.Enabled, channel.Name)
-							assert.Equal(t, channel.Priority, ability.Priority, channel.Name)
-							assert.Equal(t, weight, ability.Weight, channel.Name)
-						}
-					}
-				})
-			}
+			run(t, db)
 		})
 	}
+}
+
+func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
+	withChannelStatusDatabases(t, func(t *testing.T, db *gorm.DB) {
+		oldTag, newTag := "old-tag", "new-tag"
+		priority, weight := int64(7), uint(23)
+		channels := []Channel{
+			{Name: "enabled", Status: common.ChannelStatusEnabled},
+			{Name: "disabled", Status: common.ChannelStatusAutoDisabled},
+			{Name: "unselected", Status: common.ChannelStatusEnabled},
+		}
+		for i := range channels {
+			channel := &channels[i]
+			channel.Models, channel.Group = "model-a,model-b", "default,second"
+			channel.Tag, channel.Priority, channel.Weight = &oldTag, &priority, &weight
+			require.NoError(t, db.Create(channel).Error)
+			require.NoError(t, channel.AddAbilities(db))
+		}
+		ids := []int{channels[0].Id, channels[1].Id}
+		for _, tc := range []struct {
+			name string
+			tag  *string
+		}{
+			{name: "set", tag: &newTag},
+			{name: "clear", tag: nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				require.NoError(t, BatchSetChannelTag(ids, tc.tag))
+				for i, channel := range channels {
+					wantTag := tc.tag
+					if i == 2 {
+						wantTag = &oldTag
+					}
+					var stored Channel
+					require.NoError(t, db.First(&stored, channel.Id).Error)
+					assert.Equal(t, wantTag, stored.Tag, channel.Name)
+					assert.Equal(t, channel.Status, stored.Status, channel.Name)
+					var abilities []Ability
+					require.NoError(t, db.Where("channel_id = ?", channel.Id).Find(&abilities).Error)
+					require.Len(t, abilities, 4)
+					for _, ability := range abilities {
+						assert.Equal(t, wantTag, ability.Tag, channel.Name)
+						assert.Equal(t, channel.Status == common.ChannelStatusEnabled, ability.Enabled, channel.Name)
+						assert.Equal(t, channel.Priority, ability.Priority, channel.Name)
+						assert.Equal(t, weight, ability.Weight, channel.Name)
+					}
+				}
+			})
+		}
+	})
 }

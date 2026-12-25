@@ -342,10 +342,6 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 
 	// 9. Setup login
 	if user.Id == 0 {
-		if common.PasswordLoginEnabled {
-			startOAuthRegistration(c, flow.Provider, provider.GetName(), oauthUser.ProviderUserID, user)
-			return
-		}
 		if err := model.DB.Transaction(func(tx *gorm.DB) error {
 			return createOAuthUserWithTx(tx, provider, oauthUser.ProviderUserID, user)
 		}); err != nil {
@@ -353,9 +349,6 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 			return
 		}
 		user.FinalizeOAuthUserCreation(user.InviterId)
-	} else if user.Password == "" && common.PasswordLoginEnabled {
-		startOAuthPasswordSetup(c, flow.Provider, user, migration)
-		return
 	}
 	setupLogin(user, migration, c)
 }
@@ -496,7 +489,7 @@ func findOrPrepareOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *
 		return nil, nil, nil
 	}
 	// Set up new user
-	// Pending registrations must not all reserve the same next numeric ID.
+	// Use a random fallback when the provider username is unavailable.
 	prefix := []rune(provider.GetProviderPrefix())
 	user.Username = string(prefix[:min(len(prefix), model.UserNameMaxLength-8)]) + common.GetRandomString(8)
 

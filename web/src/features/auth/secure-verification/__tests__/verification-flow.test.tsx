@@ -30,7 +30,6 @@ import { SecureVerificationDialog } from '../components/secure-verification-dial
 import { useSecureVerification } from '../hooks/use-secure-verification'
 import type {
   RequestVerificationOptions,
-  LoginVerificationResult,
   SecurityProof,
   VerificationRequirements,
 } from '../types'
@@ -105,7 +104,7 @@ afterEach(() => {
 })
 
 function LoginHarness(props: {
-  onResult: (result: LoginVerificationResult | null) => void
+  onResult: (bundle: AuthBundle | null) => void
 }) {
   const verification = useSecureVerification()
   const [client] = useState(
@@ -247,6 +246,43 @@ it.each(['success', 'cancel', 'retry'] as const)(
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   }
 )
+
+it('verifies a first password with a fresh WeChat code', async () => {
+  const scope = 'account.password.set'
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...passwordRequirements,
+        scope,
+        methods: [{ method: 'wechat', available: true }],
+      },
+    },
+  })
+  const proof = {
+    proof_token: 'verified-wechat',
+    method: 'wechat',
+    scope,
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  }
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: proof } })
+  const user = userEvent.setup()
+  const result = vi.fn()
+  render(<Harness operation={{ scope }} onResult={result} />)
+  await user.click(screen.getByText('Protected action'))
+  const code = await screen.findByLabelText('Verification code')
+  expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled()
+  await user.type(code, '012345')
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  await waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(proof))
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    { method: 'wechat', scope, code: '012345' },
+    expect.anything()
+  )
+})
 
 it('keeps the requested channel context fixed while verification is open', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({

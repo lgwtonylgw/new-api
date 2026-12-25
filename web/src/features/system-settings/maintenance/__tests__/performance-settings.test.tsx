@@ -42,6 +42,7 @@ const defaults: ComponentProps<typeof PerformanceSection>['defaultValues'] = {
   'performance_setting.monitor_memory_threshold': 90,
   'performance_setting.monitor_disk_threshold': 95,
   'performance_setting.monitor_alert_enabled': false,
+  'performance_setting.channel_alert_enabled': false,
   'performance_setting.monitor_telegram_bot_token':
     '123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ_123456789',
   'performance_setting.monitor_telegram_chat_id': '-1001234567890',
@@ -97,6 +98,42 @@ it('saves the dedicated Telegram credentials together with the alert switch', as
       })
     )
   )
+})
+
+it('saves channel alerts with both resource switches off', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  await renderSettings()
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Telegram channel alerts' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/option/performance',
+      expect.objectContaining({
+        monitor_enabled: false,
+        monitor_alert_enabled: false,
+        channel_alert_enabled: true,
+      })
+    )
+  )
+})
+
+it('requires a destination before enabling channel alerts', async () => {
+  await renderSettings()
+  const user = userEvent.setup()
+  await user.clear(screen.getByLabelText('Telegram Chat ID'))
+  const toggle = screen.getByRole('switch', {
+    name: 'Enable Telegram channel alerts',
+  })
+  await user.click(toggle)
+  expect(toggle).not.toBeChecked()
+  expect(
+    await screen.findByText('Enter a Telegram chat ID first')
+  ).toBeVisible()
 })
 
 it('sends a test message using the current form credentials', async () => {

@@ -20,6 +20,7 @@ const (
 	VerificationMethodPasskey            = "passkey"
 	VerificationMethodPassword           = "password"
 	VerificationMethodOAuth              = "oauth"
+	VerificationMethodWeChat             = "wechat"
 	VerificationMethodSession            = "session"
 	VerificationScopeChannelKeyRead      = "channel.key.read"
 	VerificationScopePasskeyRegister     = "passkey.register"
@@ -416,6 +417,16 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 		if err != nil {
 			return nil, err
 		}
+		// Only offer WeChat as a linked account, never in place of an enrolled second factor.
+		if user.WeChatId != "" && common.WeChatAuthEnabled {
+			wechat := VerificationMethodOption{Method: VerificationMethodWeChat, Available: true}
+			if len(requirements.OAuthProviders) == 0 {
+				methods[i] = wechat
+			} else {
+				requirements.Methods = append(requirements.Methods, wechat)
+			}
+			continue
+		}
 		if len(requirements.OAuthProviders) == 0 {
 			methods[i].Available, methods[i].Reason = false, "No linked OAuth provider is available."
 			if user.TelegramId != "" {
@@ -593,6 +604,18 @@ func VerifySecurityInput(identity AuthIdentity, input VerificationInput) (*Secur
 			return nil, err
 		}
 		if password == "" || user.Password == "" || !common.ValidatePasswordAndHash(password, user.Password) {
+			return nil, ErrVerificationFailed
+		}
+	case VerificationMethodWeChat:
+		openID, err := ResolveWeChatCode(input.Code)
+		if err != nil || openID == "" {
+			return nil, ErrVerificationFailed
+		}
+		user, err := model.GetUserById(identity.UserID, false)
+		if err != nil {
+			return nil, err
+		}
+		if !common.WeChatAuthEnabled || user.WeChatId != openID {
 			return nil, ErrVerificationFailed
 		}
 	case VerificationMethodTwoFA:

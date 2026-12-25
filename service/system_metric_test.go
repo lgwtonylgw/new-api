@@ -37,6 +37,7 @@ func TestTelegramAlertRequestAndFailureHandling(t *testing.T) {
 		transportError bool
 		wantError      bool
 	}{
+		{name: "rate limited", response: `{"ok":false,"error_code":429,"parameters":{"retry_after":7}}`, wantError: true},
 		{name: "success", response: `{"ok":true}`},
 		{name: "API rejection", response: `{"ok":false,"error_code":400,"description":"chat not found"}`, wantError: true},
 		{name: "invalid response", response: `not json`, wantError: true},
@@ -63,6 +64,13 @@ func TestTelegramAlertRequestAndFailureHandling(t *testing.T) {
 			if test.wantError {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), token)
+				if test.name == "rate limited" || test.transportError {
+					var retry *telegramTemporaryError
+					require.ErrorAs(t, err, &retry)
+					if test.name == "rate limited" {
+						require.Equal(t, 7*time.Second, retry.retryAfter)
+					}
+				}
 			} else {
 				require.NoError(t, err)
 			}
@@ -158,4 +166,97 @@ func TestSystemMetricAlertDebounceAndRecovery(t *testing.T) {
 	require.NoError(t, evaluateSystemMetricAlert("node-alert-test", recovered))
 	require.Len(t, messages, 2)
 	require.Contains(t, messages[1], "Token AI Gate")
+}
+
+func TestChannelAlertsAreIndependentAndRedactUpstreamErrors(t *testing.T) {
+	settings := performance_setting.PerformanceSetting{MonitorTelegramBotToken: "test-bot", MonitorTelegramChatID: "-123"}
+	var messages []string
+	send := func(token, chat, text string) error {
+		require.Equal(t, "test-bot", token)
+		require.Equal(t, "-123", chat)
+		messages = append(messages, text)
+		return nil
+	}
+	alert := channelAlert{id: 42, token: "test-bot", chatID: "-123", text: channelAlertText(42, "GPT\nA", common.ChannelStatusAutoDisabled, "status_code=503, private request")}
+	queue := channelAlertQueue{events: make(chan channelAlert, 2)}
+	deliver := func() {
+		_, err := queue.sendBatch(alert, func() performance_setting.PerformanceSetting { return settings }, send, func(time.Duration) { t.Fatal("unexpected retry") })
+		require.NoError(t, err)
+	}
+	settings.MonitorAlertEnabled = true
+	deliver()
+	require.Empty(t, messages)
+	settings.MonitorAlertEnabled = false
+	settings.ChannelAlertEnabled = true
+	deliver()
+	require.Len(t, messages, 1)
+	require.Contains(t, messages[0], "已自动禁用")
+	require.Contains(t, messages[0], "#42 GPT A")
+	require.Contains(t, messages[0], "HTTP 503")
+	require.NotContains(t, messages[0], "private request")
+	alert.text = channelAlertText(42, "GPT A", common.ChannelStatusEnabled, "")
+	deliver()
+	require.Len(t, messages, 2)
+	require.Contains(t, messages[1], "已恢复")
+	settings.MonitorTelegramChatID = "-999"
+	deliver()
+	require.Len(t, messages, 2)
+	require.NotContains(t, channelAlertText(42, "GPT", common.ChannelStatusAutoDisabled, "secret"), "secret")
+}
+
+func TestChannelAlertBatchAndBackoff(t *testing.T) {
+	q := channelAlertQueue{events: make(chan channelAlert, 2)}
+	settings := performance_setting.PerformanceSetting{ChannelAlertEnabled: true, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-123"}
+	snapshot := func() performance_setting.PerformanceSetting { return settings }
+	event := channelAlert{token: "test", chatID: "-123", text: "disabled"}
+	q.enqueue(event)
+	event.text = "recovered"
+	q.enqueue(event)
+	q.enqueue(event)
+	require.EqualValues(t, 1, q.overflow.Load())
+	alert, count := q.batch(<-q.events)
+	require.Equal(t, 2, count)
+	require.Equal(t, "disabled\n\nrecovered", alert.text)
+	require.EqualValues(t, 1, q.merged.Load())
+	var waits []time.Duration
+	pause := func(d time.Duration) { waits = append(waits, d) }
+	calls := 0
+	send := func(_, _, _ string) error {
+		calls++
+		if calls == 1 {
+			return &telegramTemporaryError{retryAfter: 5 * time.Second}
+		}
+		if calls == 2 {
+			return &telegramTemporaryError{}
+		}
+		return nil
+	}
+	sent, err := q.sendBatch(alert, snapshot, send, pause)
+	require.NoError(t, err)
+	require.True(t, sent)
+	require.Equal(t, []time.Duration{5 * time.Second, 2 * time.Second}, waits)
+	require.EqualValues(t, 2, q.retries.Load())
+	calls = 0
+	sent, err = q.sendBatch(alert, snapshot, send, func(time.Duration) { settings.ChannelAlertEnabled = false })
+	require.NoError(t, err)
+	require.False(t, sent)
+	require.Equal(t, 1, calls)
+	settings.ChannelAlertEnabled = true
+	for _, temporary := range []bool{true, false} {
+		calls = 0
+		sent, err = q.sendBatch(alert, snapshot, func(_, _, _ string) error {
+			calls++
+			if temporary {
+				return &telegramTemporaryError{}
+			}
+			return fmt.Errorf("permanent")
+		}, pause)
+		require.Error(t, err)
+		require.False(t, sent)
+		if temporary {
+			require.Equal(t, 3, calls)
+		} else {
+			require.Equal(t, 1, calls)
+		}
+	}
 }

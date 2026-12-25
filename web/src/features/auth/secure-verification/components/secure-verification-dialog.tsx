@@ -44,6 +44,7 @@ interface SecureVerificationDialogProps {
 }
 
 const methodLabels: Record<VerificationMethod, string> = {
+  wechat: 'WeChat',
   '2fa': 'Authenticator code',
   passkey: 'Passkey',
   password: 'Password',
@@ -67,6 +68,9 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
   if (input?.method === 'password') {
     canVerify = canVerify && input.password.length > 0
   }
+  if (input?.method === 'wechat') {
+    canVerify = canVerify && input.code.trim().length > 0
+  }
   if (input?.method === '2fa') {
     canVerify = canVerify && input.code.trim().length >= 6
   }
@@ -77,6 +81,7 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
 
   const selectMethod = (method: string) => {
     switch (method) {
+      case 'wechat':
       case '2fa':
         props.onInputChange({ method, code: '' })
         break
@@ -197,6 +202,28 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
                     })
                   }
                 />
+              </TabsContent>
+              <TabsContent value='wechat' className='space-y-2'>
+                <Label htmlFor={inputId}>{t('Verification code')}</Label>
+                <Input
+                  id={inputId}
+                  autoComplete='one-time-code'
+                  maxLength={128}
+                  autoFocus
+                  disabled={verifying}
+                  value={input.method === 'wechat' ? input.code : ''}
+                  onChange={(event) =>
+                    props.onInputChange({
+                      method: 'wechat',
+                      code: event.target.value,
+                    })
+                  }
+                />
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'Get a new code from the official account using your linked WeChat account.'
+                  )}
+                </p>
               </TabsContent>
               <TabsContent value='2fa' className='space-y-2'>
                 <Label htmlFor={inputId}>

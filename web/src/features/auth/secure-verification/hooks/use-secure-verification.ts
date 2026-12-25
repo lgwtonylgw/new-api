@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 
 import { AuthOperationError } from '@/lib/secure-verification'
+import type { AuthBundle } from '@/stores/auth-store'
 
 import type { PasskeyDomains } from '../../passkey/assertion'
 import {
@@ -32,7 +33,6 @@ import type {
   RequestLoginVerificationOptions,
   VerificationRequest,
   LoginChallenge,
-  LoginVerificationResult,
   SecureVerificationState,
   SecurityProof,
   VerificationInput,
@@ -65,6 +65,9 @@ function verificationReducer(
         methods.find((option) => option.method === 'passkey') ?? methods[0]
       let input: VerificationInput | null = null
       switch (preferred?.method) {
+        case 'wechat':
+          input = { method: 'wechat', code: '' }
+          break
         case '2fa':
           input = { method: '2fa', code: '' }
           break
@@ -104,6 +107,7 @@ function verificationReducer(
       if (input?.method === 'password') {
         input = { method: 'password', password: '' }
       }
+      if (input?.method === 'wechat') input = { method: 'wechat', code: '' }
       if (input?.method === '2fa') input = { method: '2fa', code: '' }
       return { ...state, phase: 'verifying', input, error: undefined }
     }
@@ -133,7 +137,7 @@ type PendingVerification = PendingVerificationBase &
     | {
         kind: 'login'
         request: RequestLoginVerificationOptions
-        resolve: (result: LoginVerificationResult | null) => void
+        resolve: (bundle: AuthBundle | null) => void
         initialPassword?: never
       }
   )
@@ -255,7 +259,7 @@ export function useSecureVerification() {
   )
 
   const requestLoginVerification = useCallback(
-    (challenge: LoginChallenge): Promise<LoginVerificationResult | null> => {
+    (challenge: LoginChallenge): Promise<AuthBundle | null> => {
       if (pending.current) return Promise.resolve(null)
       return new Promise((resolve, reject) => {
         const current: PendingVerification = {

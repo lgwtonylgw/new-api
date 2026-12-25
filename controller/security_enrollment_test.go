@@ -1718,6 +1718,53 @@ func TestSecurityEnrollmentTelegramAndWeChatFirstFactor(t *testing.T) {
 	}
 }
 
+func TestWeChatReverification(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	prevEnabled, prevMode, prevServer := common.WeChatAuthEnabled, common.WeChatAuthMode, common.WeChatServerAddress
+	t.Cleanup(func() {
+		common.WeChatAuthEnabled, common.WeChatAuthMode, common.WeChatServerAddress = prevEnabled, prevMode, prevServer
+	})
+	common.WeChatAuthEnabled, common.WeChatAuthMode = true, "builtin"
+	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "wechat_id": "bound-user"}).Error)
+	operation := service.VerificationOperation{Scope: service.VerificationScopePasswordSet}
+	verify := func(code string) (*service.SecurityProof, error) {
+		return service.VerifySecurityInput(identity, service.VerificationInput{Method: service.VerificationMethodWeChat, Scope: operation.Scope, Code: code})
+	}
+	issue := func(openID string) string {
+		code, err := service.IssueWeChatVerificationCode(context.Background(), openID)
+		require.NoError(t, err)
+		return code
+	}
+	_, err := verify(issue("another-user"))
+	require.ErrorIs(t, err, service.ErrVerificationFailed)
+	code := issue("bound-user")
+	proof, err := verify(code)
+	require.NoError(t, err)
+	require.Equal(t, service.VerificationMethodWeChat, proof.Method)
+	_, err = verify(code)
+	require.ErrorIs(t, err, service.ErrVerificationFailed)
+	_, err = service.ConsumeOperationProof(proof.ProofToken, identity, operation)
+	require.NoError(t, err)
+	_, err = service.ConsumeOperationProof(proof.ProofToken, identity, operation)
+	require.Error(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":"bound-user"}`))
+	}))
+	t.Cleanup(server.Close)
+	common.WeChatAuthMode, common.WeChatServerAddress = "external", server.URL
+	_, err = verify("external-code")
+	require.NoError(t, err)
+	_, err = verify("external-code")
+	require.Error(t, err)
+	common.WeChatAuthEnabled = false
+	_, err = verify("disabled")
+	require.Error(t, err)
+	common.WeChatAuthEnabled = true
+	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
+	_, err = verify("another-code")
+	require.ErrorIs(t, err, service.ErrProofMethod)
+}
+
 func TestSecurityEnrollmentNeverTrustsSessionForFirstFactor(t *testing.T) {
 	for _, scenario := range []string{"wechat only", "password", "passkey", "locked 2fa", "telegram", "github", "disabled custom binding", "no binding", "binding storage failure", "revoked session"} {
 		t.Run(scenario, func(t *testing.T) {

@@ -68,8 +68,8 @@ func TestOAuthRegistrationDoesNotRequireSeparateRegionConfirmation(t *testing.T)
 	provider := &legacyGitHubOAuthProvider{providerUserID: "900001"}
 	response := legacyGitHubOAuthLogin(t, provider)
 	assert.Contains(t, response.Body.String(), `"success":true`)
-	response = completeOAuthRegistrationForTest(t, response)
-	assert.Contains(t, response.Body.String(), `"success":true`)
+	require.Contains(t, response.Body.String(), `"access_token"`)
+	assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
 	var count int64
 	require.NoError(t, model.DB.Model(&model.User{}).Where("github_id = ?", "900001").Count(&count).Error)
 	assert.EqualValues(t, 1, count)
@@ -93,8 +93,8 @@ func TestWeChatRegistrationDoesNotRequireSeparateRegionConfirmation(t *testing.T
 	require.NoError(t, err)
 	response := securityEnrollmentRequest(http.MethodGet, "/api/oauth/wechat?code="+code, "", "", service.AuthIdentity{}, WeChatAuth)
 	assert.Contains(t, response.Body.String(), `"success":true`)
-	response = completeOAuthRegistrationForTest(t, response)
-	assert.Contains(t, response.Body.String(), `"success":true`)
+	require.Contains(t, response.Body.String(), `"access_token"`)
+	assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
 	var count int64
 	require.NoError(t, model.DB.Model(&model.User{}).Where("wechat_id = ?", "region-unconfirmed-openid").Count(&count).Error)
 	assert.EqualValues(t, 1, count)
@@ -382,10 +382,10 @@ func TestWeChatBuiltInCallbackPlaintextIssuesSingleUseCode(t *testing.T) {
 	code := regexp.MustCompile(`\d{6}`).FindString(reply.Content)
 	require.Len(t, code, 6)
 
-	openID, err := getWeChatIdByCode(code)
+	openID, err := service.ResolveWeChatCode(code)
 	require.NoError(t, err)
 	assert.Equal(t, "user-openid-plain", openID)
-	_, err = getWeChatIdByCode(code)
+	_, err = service.ResolveWeChatCode(code)
 	assert.Error(t, err, "a consumed code must not be replayable")
 }
 
@@ -577,15 +577,23 @@ func TestSecurityLoginCodeCompletesOnce(t *testing.T) {
 }
 
 func TestSecurityLoginRejectsChangedOrExpiredAuthorization(t *testing.T) {
-	for _, change := range []string{"expired", "disabled user", "auth version", "factor removed", "factor locked", "legacy flow", "wrong method", "other purpose"} {
+	for _, change := range []string{"expired", "disabled user", "provider removed", "auth version", "factor removed", "factor locked", "legacy flow", "wrong method", "other purpose"} {
 		t.Run(change, func(t *testing.T) {
 			user, _ := setupSecurityEnrollmentTest(t)
 			factor := &model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}
 			require.NoError(t, model.DB.Create(factor).Error)
-			challenge, err := service.StartLoginVerification(user, "password", nil)
+			loginMethod := "password"
+			if change == "provider removed" {
+				oauth.Register("removed-test", &authFlowTestOAuthProvider{})
+				t.Cleanup(func() { oauth.Unregister("removed-test") })
+				loginMethod = "oauth:removed-test"
+			}
+			challenge, err := service.StartLoginVerification(user, loginMethod, nil)
 			require.NoError(t, err)
 			method := "2fa"
 			switch change {
+			case "provider removed":
+				oauth.Unregister("removed-test")
 			case "expired":
 				require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeLoginVerification).Update("expires_at", time.Now().Add(-time.Minute)).Error)
 			case "disabled user":
@@ -644,7 +652,9 @@ func TestSecurityLoginPasskeyDoesNotRequireAdditionalTwoFA(t *testing.T) {
 					require.Equal(t, "required", result.Data.Options.PublicKey.UserVerification)
 					flowToken, challenge = result.Data.FlowToken, result.Data.Options.PublicKey.Challenge
 				} else {
-					pending, err := service.StartLoginVerification(user, "oauth:github", nil)
+					oauth.Register("passkey-login-test", &authFlowTestOAuthProvider{})
+					t.Cleanup(func() { oauth.Unregister("passkey-login-test") })
+					pending, err := service.StartLoginVerification(user, "oauth:passkey-login-test", nil)
 					require.NoError(t, err)
 					parentToken = pending.FlowToken
 					flowToken, challenge = beginSecurityLoginPasskey(t, parentToken)
@@ -1332,50 +1342,28 @@ func legacyGitHubOAuthLogin(t *testing.T, provider *legacyGitHubOAuthProvider) *
 	return response
 }
 
-func completeOAuthRegistrationForTest(t *testing.T, response *httptest.ResponseRecorder) *httptest.ResponseRecorder {
-	t.Helper()
-	var result struct {
-		Data struct {
-			Required     bool   `json:"require_registration"`
-			ExistingUser bool   `json:"existing_user"`
-			Token        string `json:"flow_token"`
-		} `json:"data"`
-	}
-	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-	if !result.Data.Required {
-		return response
-	}
-	require.Empty(t, response.Header().Values("Set-Cookie"), "registration must not issue a login cookie")
-	body, err := common.Marshal(map[string]string{"flow_token": result.Data.Token, "password": "oauth-registration-password", "confirm_password": "oauth-registration-password"})
-	require.NoError(t, err)
-	if result.Data.ExistingUser {
-		return securityEnrollmentRequest(http.MethodPost, "/api/oauth/password/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthPasswordSetup)
-	}
-	return securityEnrollmentRequest(http.MethodPost, "/api/oauth/registration/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthRegistration)
-}
-
-func TestOAuthPasswordSetupRequiresExistingFactor(t *testing.T) {
+func TestPasswordlessOAuthLoginRequiresExistingFactor(t *testing.T) {
 	for _, method := range []string{service.VerificationMethodTwoFA, service.VerificationMethodPasskey} {
 		t.Run(method, func(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
 			previousPasswordLogin := common.PasswordLoginEnabled
 			common.PasswordLoginEnabled = true
 			t.Cleanup(func() { common.PasswordLoginEnabled = previousPasswordLogin })
-			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
+			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "passwordless-subject"}).Error)
 			var key *ecdsa.PrivateKey
 			if method == service.VerificationMethodTwoFA {
 				require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
 			} else {
 				key = newSecurityLoginPasskey(t, user.Id)
 			}
-			response := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
+			response := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "passwordless-subject"})
 			var result struct {
 				Success bool                   `json:"success"`
 				Data    service.LoginChallenge `json:"data"`
 			}
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			require.True(t, result.Success, response.Body.String())
-			require.True(t, result.Data.RequireVerification, "existing factors must be verified before offering password setup")
+			require.True(t, result.Data.RequireVerification, "existing factors must be verified before login")
 			assert.NotContains(t, response.Body.String(), "require_registration")
 			assert.Empty(t, response.Header().Values("Set-Cookie"))
 			stored, err := model.GetUserById(user.Id, true)
@@ -1405,235 +1393,16 @@ func TestOAuthPasswordSetupRequiresExistingFactor(t *testing.T) {
 			body, err := common.Marshal(payload)
 			require.NoError(t, err)
 			verified := securityEnrollmentRequest(http.MethodPost, path, string(body), "", service.AuthIdentity{}, handler)
-			require.Contains(t, verified.Body.String(), `"existing_user":true`)
-			assert.NotContains(t, verified.Body.String(), "access_token")
-			assert.Empty(t, verified.Header().Values("Set-Cookie"))
+			require.Contains(t, verified.Body.String(), `"access_token"`)
+			assert.NotContains(t, verified.Body.String(), "require_registration")
+			assert.NotEmpty(t, verified.Header().Values("Set-Cookie"))
 			stored, err = model.GetUserById(user.Id, true)
 			require.NoError(t, err)
 			assert.Empty(t, stored.Password)
 			assert.Equal(t, identity.UserAuthVersion, stored.AuthVersion)
 			replayed := securityEnrollmentRequest(http.MethodPost, path, string(body), "", service.AuthIdentity{}, handler)
 			assert.NotContains(t, replayed.Body.String(), `"success":true`)
-			completed := completeOAuthRegistrationForTest(t, verified)
-			require.Contains(t, completed.Body.String(), `"access_token"`)
-			assert.NotEmpty(t, completed.Header().Values("Set-Cookie"))
-			assert.NotContains(t, completeOAuthRegistrationForTest(t, verified).Body.String(), `"success":true`)
-			stored, err = model.GetUserById(user.Id, true)
-			require.NoError(t, err)
-			assert.True(t, common.ValidatePasswordAndHash("oauth-registration-password", stored.Password))
-			assert.Equal(t, identity.UserAuthVersion+1, stored.AuthVersion)
-		})
-	}
-}
-
-func TestOAuthPasswordSetupReplacesSessionsAtActiveLimit(t *testing.T) {
-	user, _ := setupSecurityEnrollmentTest(t)
-	previousPasswordLogin, previousLimit := common.PasswordLoginEnabled, common.UserSessionActiveLimit
-	common.PasswordLoginEnabled, common.UserSessionActiveLimit = true, 1
-	t.Cleanup(func() {
-		common.PasswordLoginEnabled, common.UserSessionActiveLimit = previousPasswordLogin, previousLimit
-	})
-	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
-	count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-	started := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
-	completed := completeOAuthRegistrationForTest(t, started)
-	require.Contains(t, completed.Body.String(), `"access_token"`)
-	assert.NotEmpty(t, completed.Header().Values("Set-Cookie"))
-	count, err = model.CountActiveUserSessions(user.Id, time.Now().Unix())
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, count)
-}
-
-func TestOAuthPasswordSetupRejectsStaleAuthorization(t *testing.T) {
-	for _, scenario := range []string{"expired", "auth version changed", "account disabled", "password already set", "unverified legacy grant"} {
-		t.Run(scenario, func(t *testing.T) {
-			user, _ := setupSecurityEnrollmentTest(t)
-			previous := common.PasswordLoginEnabled
-			common.PasswordLoginEnabled = true
-			t.Cleanup(func() { common.PasswordLoginEnabled = previous })
-			require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
-			started := legacyGitHubOAuthLogin(t, &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"})
-			var result struct {
-				Data struct {
-					Token string `json:"flow_token"`
-				} `json:"data"`
-			}
-			require.NoError(t, common.Unmarshal(started.Body.Bytes(), &result))
-			flow, err := model.GetAuthFlow(result.Data.Token, model.AuthFlowMatch{Purpose: oauthPasswordSetupPurpose})
-			require.NoError(t, err)
-			expectedPassword := ""
-			switch scenario {
-			case "expired":
-				require.NoError(t, model.DB.Model(flow).Update("expires_at", time.Now().Add(-time.Minute)).Error)
-			case "auth version changed":
-				_, err := model.BumpUserAuthVersion(user.Id)
-				require.NoError(t, err)
-			case "account disabled":
-				require.NoError(t, model.DB.Model(user).Update("status", common.UserStatusDisabled).Error)
-			case "password already set":
-				expectedPassword, err = common.HashAccountPassword("already-set-password!42")
-				require.NoError(t, err)
-				require.NoError(t, model.DB.Model(user).Update("password", expectedPassword).Error)
-			case "unverified legacy grant":
-				payload, err := common.Marshal(map[string]any{"user_id": user.Id, "auth_version": user.AuthVersion})
-				require.NoError(t, err)
-				require.NoError(t, model.DB.Model(flow).Update("payload", string(payload)).Error)
-			}
-			completed := completeOAuthRegistrationForTest(t, started)
-			assert.NotContains(t, completed.Body.String(), `"success":true`)
-			stored, err := model.GetUserById(user.Id, true)
-			require.NoError(t, err)
-			assert.Equal(t, expectedPassword, stored.Password)
-			assert.Empty(t, completed.Header().Values("Set-Cookie"))
-		})
-	}
-}
-
-func TestOAuthPasswordSetupConcurrentGrantsSetOnePassword(t *testing.T) {
-	user, _ := setupSecurityEnrollmentTest(t)
-	previous := common.PasswordLoginEnabled
-	common.PasswordLoginEnabled = true
-	t.Cleanup(func() { common.PasswordLoginEnabled = previous })
-	require.NoError(t, model.DB.Model(user).Updates(map[string]any{"password": "", "github_id": "password-setup-subject"}).Error)
-	provider := &legacyGitHubOAuthProvider{providerUserID: "password-setup-subject"}
-	var tokens []string
-	for range 2 {
-		started := legacyGitHubOAuthLogin(t, provider)
-		var result struct {
-			Data struct {
-				Token string `json:"flow_token"`
-			} `json:"data"`
-		}
-		require.NoError(t, common.Unmarshal(started.Body.Bytes(), &result))
-		require.NotEmpty(t, result.Data.Token)
-		tokens = append(tokens, result.Data.Token)
-	}
-	start := make(chan struct{})
-	results := make(chan *httptest.ResponseRecorder, 2)
-	for index, token := range tokens {
-		password := []string{"first-password!42", "second-password!42"}[index]
-		body, err := common.Marshal(map[string]string{"flow_token": token, "password": password, "confirm_password": password})
-		require.NoError(t, err)
-		go func() {
-			<-start
-			results <- securityEnrollmentRequest(http.MethodPost, "/api/oauth/password/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthPasswordSetup)
-		}()
-	}
-	close(start)
-	first, second := <-results, <-results
-	assert.NotEqual(t, strings.Contains(first.Body.String(), `"success":true`), strings.Contains(second.Body.String(), `"success":true`), "only one grant may set the first password")
-	stored, err := model.GetUserById(user.Id, true)
-	require.NoError(t, err)
-	assert.Equal(t, user.AuthVersion+1, stored.AuthVersion)
-	assert.True(t, common.ValidatePasswordAndHash("first-password!42", stored.Password) || common.ValidatePasswordAndHash("second-password!42", stored.Password))
-}
-
-func TestOAuthRegistrationPasswordCompletion(t *testing.T) {
-	setupSecurityEnrollmentTest(t)
-	previousRegister, previousPasswordLogin := common.RegisterEnabled, common.PasswordLoginEnabled
-	common.RegisterEnabled, common.PasswordLoginEnabled = true, true
-	t.Cleanup(func() { common.RegisterEnabled, common.PasswordLoginEnabled = previousRegister, previousPasswordLogin })
-	provider := &legacyGitHubOAuthProvider{providerUserID: "registration-password-subject"}
-	response := legacyGitHubOAuthLogin(t, provider)
-	var started struct {
-		Success bool `json:"success"`
-		Data    struct {
-			Required    bool   `json:"require_registration"`
-			Token       string `json:"flow_token"`
-			Username    string `json:"username"`
-			AccessToken string `json:"access_token"`
-		} `json:"data"`
-	}
-	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &started))
-	require.True(t, started.Success, response.Body.String())
-	require.True(t, started.Data.Required)
-	assert.Empty(t, started.Data.AccessToken)
-	assert.Empty(t, response.Header().Values("Set-Cookie"))
-	var count int64
-	require.NoError(t, model.DB.Model(&model.User{}).Where("github_id = ?", provider.providerUserID).Count(&count).Error)
-	assert.Zero(t, count, "no account or signup reward exists before completion")
-	flow, err := model.GetAuthFlow(started.Data.Token, model.AuthFlowMatch{Purpose: oauthRegistrationPurpose})
-	require.NoError(t, err)
-	assert.NotContains(t, flow.Payload, `"password":`)
-	assert.NotContains(t, flow.Payload, `"access_token":`)
-	for _, invalid := range []struct{ name, password, confirm string }{
-		{"mismatched confirmation", "registration-password", "different-password"},
-		{"short password", "short", "short"},
-	} {
-		t.Run(invalid.name, func(t *testing.T) {
-			body, err := common.Marshal(map[string]string{"flow_token": started.Data.Token, "password": invalid.password, "confirm_password": invalid.confirm})
-			require.NoError(t, err)
-			rejected := securityEnrollmentRequest(http.MethodPost, "/api/oauth/registration/complete", string(body), "", service.AuthIdentity{}, CompleteOAuthRegistration)
-			assert.NotContains(t, rejected.Body.String(), `"success":true`)
-			_, err = model.GetAuthFlow(started.Data.Token, model.AuthFlowMatch{Purpose: oauthRegistrationPurpose})
-			assert.NoError(t, err, "invalid input must leave the registration retryable")
-		})
-	}
-	completed := completeOAuthRegistrationForTest(t, response)
-	require.Contains(t, completed.Body.String(), `"success":true`)
-	assert.Empty(t, completed.Header().Values("Set-Cookie"))
-	assert.NotContains(t, completed.Body.String(), `"access_token"`)
-	account := model.User{Username: started.Data.Username, Password: "oauth-registration-password"}
-	require.NoError(t, account.ValidateAndFill(), "the first password must authenticate the same account")
-	sessions, err := model.CountActiveUserSessions(account.Id, time.Now().Unix())
-	require.NoError(t, err)
-	assert.Zero(t, sessions)
-	assert.Equal(t, provider.providerUserID, account.GitHubId)
-	assert.NotEqual(t, "oauth-registration-password", account.Password)
-	assert.NotContains(t, completed.Body.String(), account.Password)
-	assert.NotContains(t, completed.Body.String(), "oauth-registration-password")
-	assert.NotContains(t, completeOAuthRegistrationForTest(t, response).Body.String(), `"success":true`, "the registration grant is single-use")
-	loggedIn := legacyGitHubOAuthLogin(t, provider)
-	assert.Contains(t, loggedIn.Body.String(), `"access_token"`, "existing users still sign in directly")
-	assert.NotContains(t, loggedIn.Body.String(), `"require_registration":true`)
-}
-
-func TestOAuthRegistrationRejectsInvalidGrantsAndExistingIdentity(t *testing.T) {
-	for _, scenario := range []string{"expired", "wrong purpose", "registration disabled", "password login disabled", "provider disabled", "existing identity"} {
-		t.Run(scenario, func(t *testing.T) {
-			setupSecurityEnrollmentTest(t)
-			previousRegister, previousPasswordLogin := common.RegisterEnabled, common.PasswordLoginEnabled
-			common.RegisterEnabled, common.PasswordLoginEnabled = true, true
-			t.Cleanup(func() { common.RegisterEnabled, common.PasswordLoginEnabled = previousRegister, previousPasswordLogin })
-			provider := &legacyGitHubOAuthProvider{providerUserID: "registration-rejection-subject"}
-			response := legacyGitHubOAuthLogin(t, provider)
-			var started struct {
-				Data struct {
-					Token string `json:"flow_token"`
-				} `json:"data"`
-			}
-			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &started))
-			flow, err := model.GetAuthFlow(started.Data.Token, model.AuthFlowMatch{Purpose: oauthRegistrationPurpose})
-			require.NoError(t, err)
-			switch scenario {
-			case "expired":
-				require.NoError(t, model.DB.Model(flow).Update("expires_at", time.Now().Add(-time.Minute)).Error)
-			case "wrong purpose":
-				require.NoError(t, model.DB.Model(flow).Update("purpose", model.AuthFlowPurposeOAuth).Error)
-			case "registration disabled":
-				common.RegisterEnabled = false
-			case "password login disabled":
-				common.PasswordLoginEnabled = false
-			case "provider disabled":
-				oauth.Unregister(flow.Provider)
-			case "existing identity":
-				existing := model.User{Username: "registered-elsewhere", GitHubId: provider.providerUserID, Password: "existing-password", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
-				require.NoError(t, existing.Insert(0))
-			}
-			rejected := completeOAuthRegistrationForTest(t, response)
-			assert.NotContains(t, rejected.Body.String(), `"success":true`)
-			assert.Empty(t, rejected.Header().Values("Set-Cookie"))
-			var count int64
-			require.NoError(t, model.DB.Model(&model.User{}).Where("github_id = ?", provider.providerUserID).Count(&count).Error)
-			if scenario == "existing identity" {
-				assert.EqualValues(t, 1, count)
-				user := model.User{Username: "registered-elsewhere", Password: "existing-password"}
-				assert.NoError(t, user.ValidateAndFill(), "registration must not replace an existing password")
-			} else {
-				assert.Zero(t, count)
-			}
+			assert.Empty(t, replayed.Header().Values("Set-Cookie"))
 		})
 	}
 }
@@ -1712,7 +1481,6 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 			}
 			provider := &legacyGitHubOAuthProvider{providerUserID: "900001", legacyID: test.legacyID, verifiedEmails: test.verifiedEmails, verifiedEmailsErr: test.verifiedEmailsErr}
 			response := legacyGitHubOAuthLogin(t, provider)
-			response = completeOAuthRegistrationForTest(t, response)
 			var result struct {
 				Success bool   `json:"success"`
 				Message string `json:"message"`
@@ -1749,7 +1517,9 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 				var created model.User
 				require.NoError(t, model.DB.Where("github_id = ?", "900001").First(&created).Error)
 				assert.NotEqual(t, existing.Id, created.Id)
-				assert.Empty(t, response.Header().Values("Set-Cookie"))
+				assert.Equal(t, created.Id, result.Data.User.Id)
+				assert.Empty(t, created.Password)
+				assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
 				return
 			}
 			assert.Empty(t, response.Header().Values("Set-Cookie"))
@@ -1802,7 +1572,6 @@ func TestOAuthLoginLegacyGitHubBindingMigratesAfterLoginVerification(t *testing.
 			require.NoError(t, err)
 			for attempt := range 2 {
 				response = securityEnrollmentRequest(http.MethodPost, "/api/user/login/verify", string(body), "", service.AuthIdentity{}, VerifyLogin)
-				response = completeOAuthRegistrationForTest(t, response)
 				var result securityEnrollmentResponse
 				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 				assert.Equal(t, attempt == 0 && expectLogin, result.Success, response.Body.String())
@@ -1937,6 +1706,13 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 			require.NoError(t, db.First(&stored, created.Id).Error)
 			assert.Equal(t, tc.want, stored.InviterId)
 			assert.Equal(t, identity.ProviderUserID, stored.GitHubId)
+			assert.Empty(t, stored.Password)
+			duplicate := &model.User{Username: "duplicate-" + tc.name}
+			err = db.Transaction(func(tx *gorm.DB) error {
+				return createOAuthUserWithTx(tx, provider, identity.ProviderUserID, duplicate)
+			})
+			require.Error(t, err)
+			assert.Zero(t, duplicate.Id)
 			existing, _, err := findOrPrepareOAuthUser(ctx, provider, identity, &oauth.OAuthToken{}, "valid-aff")
 			require.NoError(t, err)
 			assert.Equal(t, created.Id, existing.Id)

@@ -29,7 +29,9 @@ type PerformanceSetting struct {
 	MonitorDiskThreshold int `json:"monitor_disk_threshold"`
 	// MonitorAlertEnabled enables Telegram resource alerts independently of relay protection.
 	MonitorAlertEnabled bool `json:"monitor_alert_enabled"`
-	// MonitorTelegramBotToken is the dedicated Telegram bot token for resource alerts.
+	// ChannelAlertEnabled sends channel status changes independently of resource monitoring.
+	ChannelAlertEnabled bool `json:"channel_alert_enabled"`
+	// MonitorTelegramBotToken is shared by both types of operational alerts.
 	MonitorTelegramBotToken string `json:"monitor_telegram_bot_token"`
 	// MonitorTelegramChatID is the Telegram user, group, or channel that receives alerts.
 	MonitorTelegramChatID string `json:"monitor_telegram_chat_id"`

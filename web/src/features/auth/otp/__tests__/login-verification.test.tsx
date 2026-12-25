@@ -94,11 +94,6 @@ function renderLoginVerification(
     }),
     createRoute({
       getParentRoute: () => root,
-      path: '/sign-up',
-      component: () => <div>Password setup page</div>,
-    }),
-    createRoute({
-      getParentRoute: () => root,
       path: '/pricing',
       component: () => <div>Pricing destination</div>,
     }),
@@ -163,25 +158,28 @@ it('routes a primary-authenticated challenge into shared verification without ap
   expect(post).not.toHaveBeenCalled()
 })
 
-it('accepts a completed Passkey login without opening another verification dialog', async () => {
-  const post = vi.spyOn(api, 'post')
-  const { router } = renderLoginVerification(false, {
-    ...bundle,
-    session: { ...bundle.session, login_method: 'passkey' },
-  })
-  const user = userEvent.setup()
-  await user.click(
-    await screen.findByRole('button', {
-      name: 'Primary authentication succeeded',
+it.each(['passkey', 'oauth:telegram', 'oauth:github', 'wechat'])(
+  'accepts a completed %s login without asking for another credential',
+  async (method) => {
+    const post = vi.spyOn(api, 'post')
+    const { router } = renderLoginVerification(false, {
+      ...bundle,
+      session: { ...bundle.session, login_method: method },
     })
-  )
-  await waitFor(() =>
-    expect(router.state.location.href).toBe('/pricing?view=grid')
-  )
-  expect(useAuthStore.getState().auth.user?.id).toBe(42)
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(post).not.toHaveBeenCalled()
-})
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Primary authentication succeeded',
+      })
+    )
+    await waitFor(() =>
+      expect(router.state.location.href).toBe('/pricing?view=grid')
+    )
+    expect(useAuthStore.getState().auth.user?.id).toBe(42)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(post).not.toHaveBeenCalled()
+  }
+)
 
 it('writes authentication only after verification and preserves the original destination', async () => {
   const pending = pendingLoginResponse()
@@ -218,36 +216,6 @@ it('cancels verification with Escape and returns to sign-in without authenticati
   expect(post).not.toHaveBeenCalled()
   expect(useAuthStore.getState().auth.user).toBeNull()
   expect(useAuthStore.getState().auth.pendingLoginVerification).toBeNull()
-})
-
-it('continues verified OAuth login to password setup and preserves the original destination', async () => {
-  const challenge = {
-    require_registration: true,
-    existing_user: true,
-    flow_token: 'verified-password-setup',
-    expires_at: Math.floor(Date.now() / 1000) + 300,
-    provider_name: 'GitHub',
-    username: 'verified-user',
-    email: '',
-  } as const
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: challenge },
-  })
-  const { router } = renderLoginVerification()
-  const user = userEvent.setup()
-  await user.type(
-    await screen.findByLabelText('Authenticator code or backup code'),
-    '123456'
-  )
-  await user.click(screen.getByRole('button', { name: 'Verify' }))
-  await screen.findByText('Password setup page')
-  expect(router.state.location.pathname).toBe('/sign-up')
-  expect(useAuthStore.getState().auth.user).toBeNull()
-  expect(useAuthStore.getState().auth.accessToken).toBeNull()
-  expect(useAuthStore.getState().auth.pendingOAuthRegistration).toEqual({
-    challenge,
-    redirectTo: '/pricing?view=grid',
-  })
 })
 
 it.each(['unmount', 'account switch'] as const)(

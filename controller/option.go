@@ -36,17 +36,17 @@ var completionRatioMetaOptionKeys = []string{
 }
 
 var adminVisibleCredentialOptionKeys = map[string]struct{}{
-	"GitHubClientSecret":                            {},
-	"discord.client_secret":                         {},
-	"oidc.client_secret":                            {},
-	"telegram.client_secret":                        {},
-	"TelegramBotToken":                              {},
+	"GitHubClientSecret":                             {},
+	"discord.client_secret":                          {},
+	"oidc.client_secret":                             {},
+	"telegram.client_secret":                         {},
+	"TelegramBotToken":                               {},
 	"performance_setting.monitor_telegram_bot_token": {},
-	"LinuxDOClientSecret":                           {},
-	"WeChatCallbackToken":                           {},
-	"WeChatEncodingAESKey":                          {},
-	"WeChatServerToken":                             {},
-	"SMTPToken":                                     {},
+	"LinuxDOClientSecret":                            {},
+	"WeChatCallbackToken":                            {},
+	"WeChatEncodingAESKey":                           {},
+	"WeChatServerToken":                              {},
+	"SMTPToken":                                      {},
 }
 
 func isAdminVisibleCredentialOptionKey(key string) bool {
@@ -175,6 +175,7 @@ type PerformanceOptionsUpdateRequest struct {
 	MonitorMemoryThreshold  int    `json:"monitor_memory_threshold"`
 	MonitorDiskThreshold    int    `json:"monitor_disk_threshold"`
 	MonitorAlertEnabled     bool   `json:"monitor_alert_enabled"`
+	ChannelAlertEnabled     *bool  `json:"channel_alert_enabled"`
 	MonitorTelegramBotToken string `json:"monitor_telegram_bot_token"`
 	MonitorTelegramChatID   string `json:"monitor_telegram_chat_id"`
 }
@@ -197,23 +198,30 @@ func UpdatePerformanceOptions(c *gin.Context) {
 	}
 	request.MonitorTelegramBotToken = strings.TrimSpace(request.MonitorTelegramBotToken)
 	request.MonitorTelegramChatID = strings.TrimSpace(request.MonitorTelegramChatID)
-	if err := service.ValidateSystemMetricAlertSettings(request.MonitorAlertEnabled, request.MonitorTelegramBotToken, request.MonitorTelegramChatID); err != nil {
+	channelAlerts := performance_setting.GetPerformanceSettingSnapshot().ChannelAlertEnabled
+	if request.ChannelAlertEnabled != nil {
+		channelAlerts = *request.ChannelAlertEnabled
+	}
+	if err := service.ValidateSystemMetricAlertSettings(request.MonitorAlertEnabled || channelAlerts, request.MonitorTelegramBotToken, request.MonitorTelegramChatID); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, err)
 		return
 	}
 
 	values := map[string]string{
-		"performance_setting.disk_cache_enabled":        strconv.FormatBool(request.DiskCacheEnabled),
-		"performance_setting.disk_cache_threshold_mb":   strconv.Itoa(request.DiskCacheThresholdMB),
-		"performance_setting.disk_cache_max_size_mb":    strconv.Itoa(request.DiskCacheMaxSizeMB),
-		"performance_setting.disk_cache_path":           request.DiskCachePath,
-		"performance_setting.monitor_enabled":           strconv.FormatBool(request.MonitorEnabled),
-		"performance_setting.monitor_cpu_threshold":     strconv.Itoa(request.MonitorCPUThreshold),
-		"performance_setting.monitor_memory_threshold":  strconv.Itoa(request.MonitorMemoryThreshold),
-		"performance_setting.monitor_disk_threshold":    strconv.Itoa(request.MonitorDiskThreshold),
+		"performance_setting.disk_cache_enabled":         strconv.FormatBool(request.DiskCacheEnabled),
+		"performance_setting.disk_cache_threshold_mb":    strconv.Itoa(request.DiskCacheThresholdMB),
+		"performance_setting.disk_cache_max_size_mb":     strconv.Itoa(request.DiskCacheMaxSizeMB),
+		"performance_setting.disk_cache_path":            request.DiskCachePath,
+		"performance_setting.monitor_enabled":            strconv.FormatBool(request.MonitorEnabled),
+		"performance_setting.monitor_cpu_threshold":      strconv.Itoa(request.MonitorCPUThreshold),
+		"performance_setting.monitor_memory_threshold":   strconv.Itoa(request.MonitorMemoryThreshold),
+		"performance_setting.monitor_disk_threshold":     strconv.Itoa(request.MonitorDiskThreshold),
 		"performance_setting.monitor_alert_enabled":      strconv.FormatBool(request.MonitorAlertEnabled),
 		"performance_setting.monitor_telegram_bot_token": request.MonitorTelegramBotToken,
 		"performance_setting.monitor_telegram_chat_id":   request.MonitorTelegramChatID,
+	}
+	if request.ChannelAlertEnabled != nil {
+		values["performance_setting.channel_alert_enabled"] = strconv.FormatBool(channelAlerts)
 	}
 	if err := model.UpdateOptionsBulk(values); err != nil {
 		common.ApiError(c, err)
@@ -311,19 +319,25 @@ func UpdateOption(c *gin.Context) {
 		}
 	}
 	if option.Key == "performance_setting.monitor_alert_enabled" ||
+		option.Key == "performance_setting.channel_alert_enabled" ||
 		option.Key == "performance_setting.monitor_telegram_bot_token" ||
 		option.Key == "performance_setting.monitor_telegram_chat_id" {
 		setting := performance_setting.GetPerformanceSettingSnapshot()
 		enabled := setting.MonitorAlertEnabled
+		channelAlerts := setting.ChannelAlertEnabled
 		botToken := setting.MonitorTelegramBotToken
 		chatID := setting.MonitorTelegramChatID
-		if option.Key == "performance_setting.monitor_alert_enabled" {
+		if option.Key == "performance_setting.monitor_alert_enabled" || option.Key == "performance_setting.channel_alert_enabled" {
 			parsed, parseErr := strconv.ParseBool(option.Value.(string))
 			if parseErr != nil {
 				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 				return
 			}
-			enabled = parsed
+			if option.Key == "performance_setting.channel_alert_enabled" {
+				channelAlerts = parsed
+			} else {
+				enabled = parsed
+			}
 		} else if option.Key == "performance_setting.monitor_telegram_bot_token" {
 			botToken = strings.TrimSpace(option.Value.(string))
 			option.Value = botToken
@@ -331,7 +345,7 @@ func UpdateOption(c *gin.Context) {
 			chatID = strings.TrimSpace(option.Value.(string))
 			option.Value = chatID
 		}
-		if err := service.ValidateSystemMetricAlertSettings(enabled, botToken, chatID); err != nil {
+		if err := service.ValidateSystemMetricAlertSettings(enabled || channelAlerts, botToken, chatID); err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, err)
 			return
 		}
