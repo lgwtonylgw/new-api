@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	ps "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -89,6 +90,65 @@ func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, gro
 		Priority:  &priority,
 		Weight:    weight,
 	}).Error)
+}
+
+func TestPoolAlertInventoryTracksActualAutoGroups(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	const name = "inventory-fallback"
+	createChannelSelectAutoGroupsChannel(t, db, 6511, "vip", name)
+	createChannelSelectAutoGroupsChannel(t, db, 6512, "default", name)
+	model.InitChannelCache()
+	original := ps.GetPerformanceSettingSnapshot()
+	apply := func(cfg ps.PoolAlertSettings, token string) {
+		data, err := common.Marshal(cfg)
+		require.NoError(t, err)
+		require.NoError(t, ps.UpdateFromMap(map[string]string{"pool_alerts": string(data), "monitor_telegram_bot_token": token}))
+	}
+	t.Cleanup(func() {
+		apply(original.PoolAlerts, original.MonitorTelegramBotToken)
+		watchedPools.mu.Lock()
+		defer watchedPools.mu.Unlock()
+		for k := range watchedPools.views {
+			if k.Model == name {
+				delete(watchedPools.views, k)
+			}
+		}
+	})
+	cfg := ps.DefaultPoolAlerts()
+	cfg.Empty, cfg.Single = true, true
+	apply(cfg, "")
+	model.CacheUpdateChannelStatus(6511, common.ChannelStatusAutoDisabled)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/responses", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	SetModelPoolRequest(c, true, false)
+	ch, group, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, TokenGroup: "auto", ModelName: name})
+	require.NoError(t, err)
+	require.Equal(t, "default", group)
+	require.NotNil(t, ch)
+	actual := c.MustGet(poolInventoryKey).(inventoryKey)
+	primary := actual
+	primary.Group = "vip"
+	v := watchedPools.views[primary]
+	require.NotNil(t, v)
+	require.True(t, v.configured)
+	require.Empty(t, v.candidates)
+	require.Len(t, watchedPools.views[actual].candidates, 1)
+	require.Nil(t, watchedPools.begin(actual, true, time.Now()))
+	other := actual
+	other.scope = `[{"Kind":"request_path","RequestPath":"/v1/messages"}]`
+	require.NotNil(t, watchedPools.begin(other, true, time.Now()))
+	model.CacheUpdateChannelStatus(6511, common.ChannelStatusEnabled)
+	watchedPools.channelChanged(6511)
+	restored := watchedPools.views[primary]
+	require.Len(t, restored.candidates, 1)
+	model.CacheUpdateChannelStatus(6511, common.ChannelStatusAutoDisabled)
+	watchedPools.channelChanged(6511)
+	watchedPools.publish(primary, restored, restored.candidates, nil)
+	require.Empty(t, watchedPools.views[primary].candidates)
+	require.True(t, watchedPools.views[primary].configured)
 }
 
 func TestPoolAffinityRetryKeepsActualGroup(t *testing.T) {

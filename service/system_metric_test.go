@@ -240,6 +240,120 @@ func TestPoolAlertsCooldownAndSwitches(t *testing.T) {
 	require.False(t, q.pending.matches(settings))
 }
 
+func TestPoolAlertDeliveryReceipts(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	cfg := performance_setting.DefaultPoolAlerts()
+	cfg.Opened, cfg.Recovered = true, true
+	settings := performance_setting.PerformanceSetting{PoolAlerts: cfg, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-123"}
+	snapshot := func() performance_setting.PerformanceSetting { return settings }
+	q := channelAlertQueue{events: make(chan channelAlert, 4)}
+	var d poolCooldown
+	a := perfmetrics.PoolAlert{Kind: performance_setting.PoolOpened, ID: 1}
+	enqueue := func(id int, now int64) { a.ID = id; d.enqueue(a, "", settings, now, &q) }
+	for _, id := range []int{1, 2} {
+		enqueue(id, 0)
+		enqueue(id, 9999)
+	}
+	batch, count := q.batch(<-q.events)
+	require.Equal(t, 2, count)
+	sent, err := q.sendBatch(batch, snapshot, func(_, _, _ string) error { return fmt.Errorf("unavailable") }, nil)
+	require.Error(t, err)
+	require.False(t, sent)
+	for _, id := range []int{1, 2} {
+		enqueue(id, 1)
+	}
+	require.Len(t, q.events, 2)
+	for _, item := range batch.items {
+		require.False(t, item.receipt.current())
+	}
+	batch, count = q.batch(<-q.events)
+	require.Equal(t, 2, count)
+	sent, err = q.sendBatch(batch, snapshot, func(_, _, _ string) error { return nil }, nil)
+	require.NoError(t, err)
+	require.True(t, sent)
+	now := time.Now().Unix()
+	for _, id := range []int{1, 2} {
+		enqueue(id, now+30)
+	}
+	require.Empty(t, q.events)
+	settings.PoolAlerts.Recovered = false
+	a.Kind = performance_setting.PoolRecovered
+	enqueue(1, now+31)
+	require.Empty(t, q.events)
+	a.Kind = performance_setting.PoolOpened
+	enqueue(1, now+32)
+	require.Len(t, q.events, 1)
+	old := <-q.events
+	settings.MonitorTelegramChatID = "-456"
+	sent, err = q.sendBatch(old, snapshot, func(_, _, _ string) error { t.Fatal("changed destination"); return nil }, nil)
+	require.NoError(t, err)
+	require.False(t, sent)
+	require.False(t, old.receipt.state.pending)
+	enqueue(1, now+33)
+	require.Len(t, q.events, 1)
+}
+
+func TestPoolAlertSingleInterruptedByEmptyPool(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	cfg := performance_setting.DefaultPoolAlerts()
+	cfg.Single = true
+	settings := performance_setting.PerformanceSetting{PoolAlerts: cfg, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-123"}
+	var d poolCooldown
+	q := channelAlertQueue{events: make(chan channelAlert, 4)}
+	a := perfmetrics.PoolAlert{Kind: performance_setting.PoolSingle, ID: 7}
+	d.enqueue(a, "scope", settings, 0, &q)
+	first := <-q.events
+	d.interruptSingle(a.PoolKey, "scope")
+	require.False(t, first.receipt.current())
+	require.Empty(t, q.events)
+	d.enqueue(a, "scope", settings, 1, &q)
+	require.Len(t, q.events, 1)
+	d.interruptSingle(a.PoolKey, "scope")
+	a.Healthy = true
+	d.enqueue(a, "scope", settings, 2, &q)
+	require.Len(t, q.events, 2)
+}
+
+func TestPoolAlertPairedRecoveries(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	cfg := performance_setting.DefaultPoolAlerts()
+	cfg.Empty, cfg.Single, cfg.Success, cfg.Latency, cfg.LowMargin, cfg.Loss = true, true, true, true, true, true
+	settings := performance_setting.PerformanceSetting{PoolAlerts: cfg, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-123"}
+	for _, kind := range []performance_setting.PoolAlertKind{performance_setting.PoolEmpty, performance_setting.PoolSingle, performance_setting.PoolSuccess, performance_setting.PoolLatency, performance_setting.PoolLoss} {
+		t.Run(string(kind), func(t *testing.T) {
+			var d poolCooldown
+			q := channelAlertQueue{events: make(chan channelAlert, 8)}
+			a := perfmetrics.PoolAlert{Kind: kind, Count: 20, Successes: 20, Healthy: true, Sequence: 1}
+			a.Margin = common.GetPointer(0.2)
+			d.enqueue(a, "", settings, 0, &q)
+			require.Empty(t, q.events)
+			a.Healthy, a.Sequence = false, 2
+			d.enqueue(a, "", settings, 1, &q)
+			require.Len(t, q.events, 1)
+			first := <-q.events
+			if kind == performance_setting.PoolLoss {
+				a.Kind = performance_setting.PoolLowMargin
+			}
+			a.Healthy, a.Sequence = true, 3
+			d.enqueue(a, "", settings, 2, &q)
+			d.enqueue(a, "", settings, 3, &q)
+			require.Len(t, q.events, 1)
+			recovery := <-q.events
+			require.NotContains(t, recovery.text, "channel.pool_")
+			require.NotEqual(t, first.text, recovery.text)
+			require.False(t, first.receipt.current())
+			first.receipt.finish(first, &q, true, false)
+			require.True(t, recovery.receipt.state.pending)
+			a.Healthy, a.Sequence = false, 2
+			d.enqueue(a, "", settings, 4, &q)
+			require.Empty(t, q.events)
+			a.Sequence = 4
+			d.enqueue(a, "", settings, 5, &q)
+			require.Len(t, q.events, 1)
+		})
+	}
+}
+
 func TestChannelAlertBatchAndBackoff(t *testing.T) {
 	q := channelAlertQueue{events: make(chan channelAlert, 2)}
 	settings := performance_setting.PerformanceSetting{ChannelAlertEnabled: true, MonitorTelegramBotToken: "test", MonitorTelegramChatID: "-123"}
