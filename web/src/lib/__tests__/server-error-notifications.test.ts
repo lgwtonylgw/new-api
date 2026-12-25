@@ -30,7 +30,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { saveModelPricing } from '@/features/model-pricing/api'
 import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
-import { beginAuthenticationSignOut } from '@/lib/auth-session'
+import {
+  beginAuthenticationSignOut,
+  refreshAuthentication,
+  resolveAuthentication,
+} from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
 import { api, cancelAuthenticatedRequests } from '@/lib/http-client'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -278,7 +282,7 @@ it('handles circular error causes and prioritizes translated stable error codes'
   expect(notify).toHaveBeenCalledTimes(1)
 })
 
-it.each([200, 401])(
+it.each([200, 401, 429])(
   'refreshes a 401 through the real auth client and only reports a terminal failure (refresh HTTP %i)',
   async (refreshStatus) => {
     window.history.replaceState({}, '', '/sign-in')
@@ -305,6 +309,10 @@ it.each([200, 401])(
       access_expires_at: 2_000_000_000,
     }
     const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+    vi.spyOn(XMLHttpRequest.prototype, 'getAllResponseHeaders').mockReturnValue(
+      'retry-after: 326\r\n'
+    )
     vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(
       function (this: XMLHttpRequest) {
         Object.defineProperties(this, {
@@ -358,6 +366,23 @@ it.each([200, 401])(
       expect(requests).toBe(2)
       expect(notify).not.toHaveBeenCalled()
       expect(useAuthStore.getState().auth.accessToken).toBe('fresh-access')
+    } else if (refreshStatus === 429) {
+      expect(requests).toBe(1)
+      expect(notify).toHaveBeenCalledWith(
+        'Too many requests. Try again in 326 seconds.'
+      )
+      expect(useAuthStore.getState().auth.session?.sid).toBe('test-session')
+      clock.mockReturnValue(Date.now() + 324000)
+      const limited = await resolveAuthentication()
+      expect(limited.kind).toBe('transient_error')
+      if (limited.kind === 'transient_error') {
+        expect(getServerErrorMessage(limited.error)).toContain('2 seconds')
+      }
+      expect(open).toHaveBeenCalledTimes(1)
+      clock.mockReturnValue(Date.now() + 2000)
+      refreshStatus = 200
+      expect((await refreshAuthentication()).kind).toBe('authenticated')
+      expect(open).toHaveBeenCalledTimes(2)
     } else {
       expect(requests).toBe(1)
       expect(notify.mock.calls.map(([message]) => message)).toEqual([

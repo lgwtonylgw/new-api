@@ -77,7 +77,7 @@ func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, ena
 			return err
 		}
 		var binding UserOAuthBinding
-		if err := tx.Where("user_id = ? AND provider_id = ?", identity.UserID, providerID).First(&binding).Error; err != nil {
+		if err := lockForUpdate(tx).Where("user_id = ? AND provider_id = ?", identity.UserID, providerID).First(&binding).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrAccountBindingChanged
 			}
@@ -108,7 +108,7 @@ func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, ena
 		if !hasLogin {
 			return ErrLastLoginMethod
 		}
-		return tx.Delete(&binding).Error
+		return deleteOAuthBindingWithTx(tx, &binding)
 	})
 }
 

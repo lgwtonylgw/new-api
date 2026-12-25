@@ -302,6 +302,57 @@ func TestTelegramOAuthRegistrationReservationLifecycle(t *testing.T) {
 	require.NotEqual(t, first.Id, second.Id)
 }
 
+func TestTelegramRegistrationAfterIdentityRelease(t *testing.T) {
+	for _, operation := range []string{"self-delete", "unlink"} {
+		t.Run(operation, func(t *testing.T) {
+			fixture := setupTelegramOAuthTest(t)
+			login := func() *model.User {
+				state, code := fixture.authorization(t, "login", service.AuthIdentity{}, "", telegramIdentityClaims(999))
+				resp := telegramOAuthCallback(state, code, service.AuthIdentity{})
+				require.Contains(t, resp.Body.String(), "access_token")
+				u, err := model.GetUserByTelegramID("999")
+				require.NoError(t, err)
+				return u
+			}
+			first := login()
+			if operation == "self-delete" {
+				bundle, err := service.CreateLoginSession(first.Id, "oauth:telegram", "127.0.0.1", "self-delete")
+				require.NoError(t, err)
+				identity, err := service.ParseAccessToken(bundle.AccessToken)
+				require.NoError(t, err)
+				proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAccountDelete}, "oauth")
+				resp := securityEnrollmentRequest("DELETE", "/api/user/self", "", proof, identity, DeleteSelf)
+				require.Contains(t, resp.Body.String(), `"success":true`)
+				_, _, err = service.ValidateLoginSession(identity)
+				require.Error(t, err)
+			} else {
+				require.NoError(t, first.ClearBinding("telegram"))
+			}
+			var original model.User
+			require.NoError(t, model.DB.Unscoped().First(&original, first.Id).Error)
+			require.Equal(t, operation == "self-delete", original.DeletedAt.Valid)
+			require.Empty(t, original.TelegramId)
+			require.NoError(t, model.InitializeExternalIdentityClaims())
+			require.NotEqual(t, first.Id, login().Id)
+		})
+	}
+}
+
+func TestCustomRegistrationReleaseOnUnbind(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	const purpose = model.AuthFlowPurposeOAuthRegistration
+	for _, id := range []int{31, 32} {
+		require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: id, ProviderUserId: "subject"}).Error)
+		require.NoError(t, model.ClaimExternalAuthAssertion(purpose, fmt.Sprintf("custom:%d:subject", id), time.Now().Add(time.Minute)))
+	}
+	require.ErrorIs(t, model.UnbindUserOAuthForSession(identity, 31, model.AccountLoginMethods{}), model.ErrLastLoginMethod)
+	require.NoError(t, model.UnbindUserOAuthForSession(identity, 31, model.AccountLoginMethods{Password: true}))
+	require.NoError(t, model.ClaimExternalAuthAssertion(purpose, "custom:31:subject", time.Now().Add(time.Minute)))
+	require.ErrorIs(t, model.ClaimExternalAuthAssertion(purpose, "custom:32:subject", time.Now().Add(time.Minute)), model.ErrAuthFlowConsumed)
+	require.NoError(t, model.DeleteUserOAuthBinding(user.Id, 32))
+	require.NoError(t, model.ClaimExternalAuthAssertion(purpose, "custom:32:subject", time.Now().Add(time.Minute)))
+}
+
 func TestTelegramOAuthRegistrationHonorsGlobalSwitch(t *testing.T) {
 	fixture := setupTelegramOAuthTest(t)
 	previousRegisterEnabled := common.RegisterEnabled

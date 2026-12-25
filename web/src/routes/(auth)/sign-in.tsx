@@ -21,7 +21,11 @@ import { z } from 'zod'
 
 import { sanitizeAuthRedirect } from '@/features/auth/lib/auth-redirect'
 import { SignIn } from '@/features/auth/sign-in'
-import { resolveAuthentication } from '@/lib/auth-session'
+import {
+  RefreshRateLimitError,
+  resolveAuthentication,
+} from '@/lib/auth-session'
+import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
 declare module '@tanstack/react-router' {
@@ -42,7 +46,16 @@ export const Route = createFileRoute('/(auth)/sign-in')({
     // The root guard already checks any session hint. Skip a second, forced
     // refresh on the return from a failed OAuth callback. Direct visits and
     // protected routes still recover sessions whose hint cookie is missing.
-    if (!location.state.oauthLoginFailed) await resolveAuthentication()
+    if (!location.state.oauthLoginFailed) {
+      const result = await resolveAuthentication()
+      if (
+        result.kind === 'transient_error' &&
+        result.error instanceof RefreshRateLimitError
+      ) {
+        handleServerError(result.error)
+        return
+      }
+    }
 
     const { auth } = useAuthStore.getState()
 

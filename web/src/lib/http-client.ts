@@ -25,6 +25,7 @@ import {
   getFreshAuthHeaders,
   isAuthenticationSignOutInProgress,
   refreshAuthentication,
+  RefreshRateLimitError,
 } from '@/lib/auth-session'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
@@ -138,6 +139,12 @@ api.interceptors.response.use(
           return api.request(config)
         }
 
+        if (
+          outcome.kind === 'transient_error' &&
+          outcome.error instanceof RefreshRateLimitError
+        ) {
+          throw outcome.error
+        }
         if (outcome.kind === 'anonymous' || outcome.kind === 'out_of_sync') {
           if (!skipErrorHandler) {
             handleServerError({

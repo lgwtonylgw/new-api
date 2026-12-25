@@ -222,6 +222,18 @@ func externalAssertionHash(purpose, assertion string) string {
 	return authFlowTokenHash("external:" + purpose + ":" + assertion)
 }
 
+// Release only the reservation for the binding being removed. Legacy rows
+// have no owner, so match the exact identity even for those rows.
+func releaseOAuthRegistrationWithTx(tx *gorm.DB, userID int, column, subject string) error {
+	if subject == "" {
+		return nil
+	}
+	const purpose = AuthFlowPurposeOAuthRegistration
+	hash := externalAssertionHash(purpose, strings.TrimSpace(column+":"+subject))
+	return tx.Where("purpose = ? AND token_hash = ? AND (user_id = ? OR user_id = 0)", purpose, hash, userID).
+		Delete(&AuthFlow{}).Error
+}
+
 // ReserveOAuthRegistrationWithTx serializes registrations, not provider proofs.
 // Only this reservation may be renewed before background cleanup removes it.
 // The caller must associate it with the new user in the same transaction.

@@ -17,9 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate, useRouter } from '@tanstack/react-router'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { RefreshRateLimitError } from '@/lib/auth-session'
 import { cn } from '@/lib/utils'
 
 const FEEDBACK_URL = 'https://github.com/QuantumNous/new-api/issues'
@@ -44,15 +46,36 @@ export function GeneralError({
 }: GeneralErrorProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { history } = useRouter()
+  const router = useRouter()
+  const { history } = router
+  const retryAt = error instanceof RefreshRateLimitError ? error.retryAt : 0
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!retryAt) return
+    const timer = window.setInterval(() => {
+      const time = Date.now()
+      if (time >= retryAt) {
+        window.clearInterval(timer)
+        void router.invalidate()
+      } else {
+        setNow(time)
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [retryAt, router])
   const status = getHttpStatus(error)
   const isRateLimited = status === 429
   const title = isRateLimited
     ? t('Too many requests')
     : `${t('Oops! Something went wrong')} ${`:')`}`
-  const description = isRateLimited
-    ? t('Please wait a moment before trying again.')
-    : t('Please try again later.')
+  let description = t('Please try again later.')
+  if (retryAt) {
+    description = t('Too many requests. Try again in {{seconds}} seconds.', {
+      seconds: Math.max(1, Math.ceil((retryAt - now) / 1000)),
+    })
+  } else if (isRateLimited) {
+    description = t('Please wait a moment before trying again.')
+  }
 
   return (
     <div className={cn('h-svh w-full', className)}>
@@ -66,12 +89,12 @@ export function GeneralError({
         <p className='text-muted-foreground text-center'>
           {t('We apologize for the inconvenience.')} <br /> {description}
         </p>
-        {!minimal && (
+        {!minimal && !retryAt && (
           <p className='text-muted-foreground text-center text-sm'>
             {t('If this keeps happening, please report it on GitHub Issues.')}
           </p>
         )}
-        {!minimal && (
+        {!minimal && !retryAt && (
           <div className='mt-6 flex flex-wrap justify-center gap-4'>
             <Button variant='outline' onClick={() => history.go(-1)}>
               {t('Go Back')}

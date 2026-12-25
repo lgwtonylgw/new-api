@@ -929,13 +929,7 @@ func (user *User) ClearBinding(bindingType string) error {
 	}
 
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Update(column, "").Error; err != nil {
-			return err
-		}
-		if bindingType == ExternalIdentityProviderTelegram {
-			return ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.Id)
-		}
-		return nil
+		return clearBindingWithTx(tx, user.Id, column)
 	}); err != nil {
 		return err
 	}
@@ -945,6 +939,27 @@ func (user *User) ClearBinding(bindingType string) error {
 	}
 
 	return updateUserCache(*user)
+}
+
+// column comes from the binding allowlist. Read it under the same lock as
+// the update so a stale user snapshot cannot release another reservation.
+func clearBindingWithTx(tx *gorm.DB, userID int, column string) error {
+	var subject sql.NullString
+	if err := lockForUpdate(tx).Model(&User{}).Select(column).Where("id = ?", userID).Take(&subject).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&User{}).Where("id = ?", userID).Update(column, "").Error; err != nil {
+		return err
+	}
+	if column == "email" {
+		return nil
+	}
+	if column == "telegram_id" {
+		if err := ReleaseExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, userID); err != nil {
+			return err
+		}
+	}
+	return releaseOAuthRegistrationWithTx(tx, userID, column, subject.String)
 }
 
 func (user *User) Delete() (int64, error) {
@@ -973,6 +988,11 @@ func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
 			}
 			if role == common.RoleRootUser {
 				return ErrCannotDeleteRootUser
+			}
+			// Only verified self-deletion relinquishes the Telegram login.
+			// An administrative soft delete must keep the identity reserved.
+			if err := clearBindingWithTx(tx, user.Id, "telegram_id"); err != nil {
+				return err
 			}
 		}
 		var err error

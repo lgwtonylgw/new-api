@@ -81,6 +81,35 @@ let refreshPromise: Promise<RefreshOutcome> | null = null
 let authEpoch = 0
 let authenticationSignOuts = 0
 
+// Store only the deadline, never a response or any session data. Keep it
+// across reloads in this tab, including a round trip through a provider.
+const refreshCooldownKey = 'new-api:refresh-retry-at'
+let refreshRetryAt = 0
+
+export class RefreshRateLimitError extends Error {
+  constructor(readonly retryAt: number) {
+    super('Too many requests')
+    this.name = 'RefreshRateLimitError'
+  }
+
+  get response() {
+    const seconds = Math.max(1, Math.ceil((this.retryAt - Date.now()) / 1000))
+    return { status: 429, headers: { 'retry-after': String(seconds) } }
+  }
+}
+
+function activeRefreshLimit(): RefreshRateLimitError | null {
+  const now = Date.now()
+  try {
+    const saved = Number(sessionStorage.getItem(refreshCooldownKey))
+    if (saved > now && saved <= now + 86400000) refreshRetryAt = saved
+    else if (saved) sessionStorage.removeItem(refreshCooldownKey)
+  } catch {
+    // Storage can be unavailable. The in-memory deadline still applies.
+  }
+  return refreshRetryAt > now ? new RefreshRateLimitError(refreshRetryAt) : null
+}
+
 class AuthRefreshSupersededError extends Error {
   constructor() {
     super('Authentication refresh was superseded')
@@ -296,6 +325,8 @@ export function createRefreshRunner(
 async function requestRefresh(
   expectedSID?: string
 ): Promise<AuthRefreshHTTPResponse> {
+  const limited = activeRefreshLimit()
+  if (limited) return { status: 429, error: limited }
   try {
     const response = await authClient.post(
       '/api/user/auth/refresh',
@@ -307,6 +338,26 @@ async function requestRefresh(
     return { status: response.status, data: response.data }
   } catch (error: unknown) {
     if (!axios.isAxiosError(error)) return { status: 0, error }
+    if (error.response?.status === 429) {
+      const header = String(error.response.headers?.['retry-after'] ?? '')
+      const seconds = /^\d+$/.test(header) ? Number(header) : Number.NaN
+      const date = Date.parse(header)
+      const delay = Number.isFinite(seconds)
+        ? seconds * 1000
+        : date - Date.now()
+      refreshRetryAt =
+        Date.now() +
+        Math.min(
+          86400000,
+          Math.max(1000, Number.isFinite(delay) ? delay : 30000)
+        )
+      try {
+        sessionStorage.setItem(refreshCooldownKey, String(refreshRetryAt))
+      } catch {
+        // Memory-only cooldown.
+      }
+      return { status: 429, error: new RefreshRateLimitError(refreshRetryAt) }
+    }
     return {
       status: error.response?.status ?? 0,
       data: error.response?.data,

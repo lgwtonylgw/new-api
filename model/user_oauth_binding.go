@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -131,7 +132,24 @@ func UpdateUserOAuthBinding(userId, providerId int, newProviderUserId string) er
 
 // DeleteUserOAuthBinding deletes an OAuth binding
 func DeleteUserOAuthBinding(userId, providerId int) error {
-	return DB.Where("user_id = ? AND provider_id = ?", userId, providerId).Delete(&UserOAuthBinding{}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var binding UserOAuthBinding
+		err := lockForUpdate(tx).Where("user_id = ? AND provider_id = ?", userId, providerId).First(&binding).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return deleteOAuthBindingWithTx(tx, &binding)
+	})
+}
+
+func deleteOAuthBindingWithTx(tx *gorm.DB, binding *UserOAuthBinding) error {
+	if err := tx.Delete(binding).Error; err != nil {
+		return err
+	}
+	return releaseOAuthRegistrationWithTx(tx, binding.UserId, "custom:"+strconv.Itoa(binding.ProviderId), binding.ProviderUserId)
 }
 
 func deleteUserOAuthBindingsByUserId(tx *gorm.DB, userId int) error {

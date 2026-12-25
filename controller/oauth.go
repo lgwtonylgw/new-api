@@ -450,6 +450,9 @@ func findOrPrepareOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *
 	// Check if user already exists with new ID
 	if provider.IsUserIDTaken(oauthUser.ProviderUserID) {
 		err := provider.FillUserByProviderID(user, oauthUser.ProviderUserID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, &OAuthUserDeletedError{}
+		}
 		if err != nil {
 			return nil, nil, err
 		}

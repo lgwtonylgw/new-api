@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
-import { resolveAuthentication } from '@/lib/auth-session'
+import {
+  RefreshRateLimitError,
+  resolveAuthentication,
+} from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated')({
@@ -28,7 +31,14 @@ export const Route = createFileRoute('/_authenticated')({
     // present. That skip is an optimization for public pages and must not
     // decide a protected route, so resolve against the server before
     // redirecting. An in-memory session returns without a request.
-    await resolveAuthentication()
+    const result = await resolveAuthentication()
+    if (
+      result.kind === 'transient_error' &&
+      result.error instanceof RefreshRateLimitError
+    ) {
+      // Keep this URL and let the error view retry after the cooldown.
+      throw result.error
+    }
 
     const { auth } = useAuthStore.getState()
 

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 
+import { RefreshRateLimitError } from './auth-session'
 import { handleServerError } from './handle-server-error'
 import { getServerErrorStatus } from './server-error-message'
 
@@ -40,7 +41,13 @@ export function createAppQueryClient(
     defaultOptions: {
       queries: {
         retry: (failureCount, error) => {
-          if (import.meta.env.DEV || failureCount > 3) return false
+          if (
+            import.meta.env.DEV ||
+            failureCount > 3 ||
+            error instanceof RefreshRateLimitError
+          ) {
+            return false
+          }
           return ![401, 403].includes(getServerErrorStatus(error) ?? 0)
         },
         refetchOnWindowFocus: false,
