@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Registration was already requested. Please try signing in again.": "已提交过注册请求，请重新尝试登录。",
+    "Too many requests. Try again in {{seconds}} seconds.": "请求过于频繁，请在 {{seconds}} 秒后重试。",
     "Recovered requests": "重试挽回",
     "Upstream attempts": "上游尝试次数",
     "First data P95": "首个数据帧 P95",

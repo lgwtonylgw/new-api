@@ -16,6 +16,7 @@ import (
 
 const (
 	AuthFlowPurposeOAuth             = "oauth"
+	AuthFlowPurposeOAuthRegistration = "oauth_registration"
 	AuthFlowPurposeTwoFALogin        = "2fa_login"
 	AuthFlowPurposeLoginVerification = "login_verification"
 	AuthFlowPurposeLoginPasskey      = "login_passkey"
@@ -35,9 +36,10 @@ const (
 )
 
 var (
-	ErrAuthFlowInvalid  = errors.New("auth flow is invalid")
-	ErrAuthFlowExpired  = errors.New("auth flow has expired")
-	ErrAuthFlowConsumed = errors.New("auth flow has already been consumed")
+	ErrAuthFlowInvalid           = errors.New("auth flow is invalid")
+	ErrAuthFlowExpired           = errors.New("auth flow has expired")
+	ErrAuthFlowConsumed          = errors.New("auth flow has already been consumed")
+	ErrOAuthRegistrationConflict = errors.New("OAuth registration already in progress")
 )
 
 // AuthFlow stores one-time, short-lived state for authentication ceremonies.
@@ -198,7 +200,7 @@ func ClaimExternalAuthAssertionWithTx(tx *gorm.DB, purpose, assertion string, ex
 		return ErrAuthFlowInvalid
 	}
 	flow := AuthFlow{
-		TokenHash:  authFlowTokenHash("external:" + purpose + ":" + assertion),
+		TokenHash:  externalAssertionHash(purpose, assertion),
 		Purpose:    purpose,
 		ExpiresAt:  expiresAt,
 		ConsumedAt: &now,
@@ -214,6 +216,34 @@ func ClaimExternalAuthAssertionWithTx(tx *gorm.DB, purpose, assertion string, ex
 		return ErrAuthFlowConsumed
 	}
 	return nil
+}
+
+func externalAssertionHash(purpose, assertion string) string {
+	return authFlowTokenHash("external:" + purpose + ":" + assertion)
+}
+
+// ReserveOAuthRegistrationWithTx serializes registrations, not provider proofs.
+// Only this reservation may be renewed before background cleanup removes it.
+// The caller must associate it with the new user in the same transaction.
+func ReserveOAuthRegistrationWithTx(tx *gorm.DB, assertion string, expiresAt time.Time) (string, error) {
+	const purpose = AuthFlowPurposeOAuthRegistration
+	assertion = strings.TrimSpace(assertion)
+	hash := externalAssertionHash(purpose, assertion)
+	err := ClaimExternalAuthAssertionWithTx(tx, purpose, assertion, expiresAt)
+	if !errors.Is(err, ErrAuthFlowConsumed) {
+		return hash, err
+	}
+	now := time.Now()
+	result := tx.Model(&AuthFlow{}).
+		Where("token_hash = ? AND purpose = ? AND expires_at <= ?", hash, purpose, now).
+		Updates(map[string]any{"created_at": now, "consumed_at": now, "expires_at": expiresAt, "user_id": 0})
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected != 1 {
+		return "", ErrOAuthRegistrationConflict
+	}
+	return hash, nil
 }
 
 // GetAuthFlow validates a flow without consuming it. Callers must still use

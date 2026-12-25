@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Registration was already requested. Please try signing in again.": "Đã gửi yêu cầu đăng ký. Vui lòng thử đăng nhập lại.",
+    "Too many requests. Try again in {{seconds}} seconds.": "Quá nhiều yêu cầu. Vui lòng thử lại sau {{seconds}} giây.",
     "Recovered requests": "Yêu cầu thành công sau khi thử lại",
     "Upstream attempts": "Số lần gọi thượng nguồn",
     "First data P95": "Dữ liệu đầu tiên P95",

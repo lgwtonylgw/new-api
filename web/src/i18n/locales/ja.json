@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Registration was already requested. Please try signing in again.": "登録はすでに申請されています。もう一度ログインしてください。",
+    "Too many requests. Try again in {{seconds}} seconds.": "リクエストが多すぎます。{{seconds}} 秒後にもう一度お試しください。",
     "Recovered requests": "再試行で成功",
     "Upstream attempts": "上流への試行回数",
     "First data P95": "最初のデータ P95",

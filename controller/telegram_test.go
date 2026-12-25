@@ -234,6 +234,7 @@ func TestTelegramOAuthLoginAndRegistration(t *testing.T) {
 	assert.Equal(t, stored.Id, claim.UserId)
 	replay := telegramOAuthCallback(state, code, service.AuthIdentity{})
 	assert.Equal(t, http.StatusForbidden, replay.Code)
+	assert.Contains(t, replay.Body.String(), "OAUTH_STATE_USED")
 	state, code = fixture.authorization(t, "login", service.AuthIdentity{}, "", telegramIdentityClaims(999))
 	response = telegramOAuthCallback(state, code, service.AuthIdentity{})
 	require.Contains(t, response.Body.String(), `"access_token"`)
@@ -267,6 +268,38 @@ func TestTelegramOAuthLoginAndRegistration(t *testing.T) {
 	var count int64
 	require.NoError(t, model.DB.Model(&model.User{}).Count(&count).Error)
 	assert.EqualValues(t, 2, count)
+}
+
+func TestTelegramOAuthRegistrationReservationLifecycle(t *testing.T) {
+	fixture := setupTelegramOAuthTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	const purpose = model.AuthFlowPurposeOAuthRegistration
+	// Legacy reservations have no user_id. A live reservation must prevent
+	// duplicates, while a fresh grant can reclaim it after expiry.
+	require.NoError(t, model.ClaimExternalAuthAssertion(purpose, "telegram_id:999", time.Now().Add(time.Minute)))
+	login := func() *httptest.ResponseRecorder {
+		state, code := fixture.authorization(t, "login", service.AuthIdentity{}, "", telegramIdentityClaims(999))
+		return telegramOAuthCallback(state, code, service.AuthIdentity{})
+	}
+	require.Contains(t, login().Body.String(), "OAUTH_REGISTRATION_CONFLICT")
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", purpose).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	response := login()
+	require.Contains(t, response.Body.String(), "access_token")
+	first, err := model.GetUserByTelegramID("999")
+	require.NoError(t, err)
+	var reservation model.AuthFlow
+	require.NoError(t, model.DB.Where("purpose = ?", purpose).First(&reservation).Error)
+	require.Equal(t, first.Id, reservation.UserId)
+	require.True(t, reservation.ExpiresAt.After(time.Now()))
+	_, err = first.HardDelete()
+	require.NoError(t, err)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", purpose).Count(&count).Error)
+	require.Zero(t, count)
+	require.Contains(t, login().Body.String(), "access_token")
+	second, err := model.GetUserByTelegramID("999")
+	require.NoError(t, err)
+	require.NotEqual(t, first.Id, second.Id)
 }
 
 func TestTelegramOAuthRegistrationHonorsGlobalSwitch(t *testing.T) {

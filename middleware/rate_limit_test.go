@@ -356,3 +356,40 @@ func TestGlobalWebRateLimitCountsFrontendFilesInStaticBucket(t *testing.T) {
 		assert.Equal(t, "1", webCount)
 	})
 }
+
+func TestAuthIPBudgetsAreIndependent(t *testing.T) {
+	server, _ := useRateLimitMiniRedis(t)
+	oldEnable, oldLimit, oldDuration := common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration
+	common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = true, 20, 1200
+	t.Cleanup(func() {
+		common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = oldEnable, oldLimit, oldDuration
+	})
+	router := gin.New()
+	const addr = "192.0.2.55:1212"
+	for _, tc := range []struct {
+		path    string
+		handler gin.HandlerFunc
+		limit   int
+		wait    string
+	}{
+		{"/refresh", SessionRefreshRateLimit(), 120, "600"},
+		{"/logout", LogoutRateLimit(), 30, "600"},
+		{"/state", OAuthStartRateLimit(), 30, "600"},
+		{"/callback", OAuthCallbackRateLimit(), 30, "600"},
+		{"/login", LoginRateLimit(), 20, "1200"},
+		{"/register", RegistrationRateLimit(), 6, "1200"},
+		{"/reset", PasswordResetRateLimit(), 20, "1200"},
+		{"/sensitive", CriticalRateLimit(), 20, "1200"},
+	} {
+		router.GET(tc.path, tc.handler, func(c *gin.Context) { c.Status(http.StatusNoContent) })
+		for range tc.limit {
+			require.Equal(t, http.StatusNoContent, performRateLimitRequest(router, tc.path, addr).Code, tc.path)
+		}
+		blocked := performRateLimitRequest(router, tc.path, addr)
+		require.Equal(t, http.StatusTooManyRequests, blocked.Code)
+		require.Equal(t, tc.wait, blocked.Header().Get("Retry-After"))
+	}
+	server.FastForward(10 * time.Minute)
+	require.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/callback", addr).Code)
+	require.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/login", addr).Code)
+}

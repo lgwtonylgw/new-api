@@ -24,6 +24,12 @@ import { SignIn } from '@/features/auth/sign-in'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    oauthLoginFailed?: boolean
+  }
+}
+
 const searchSchema = z.object({
   redirect: z.string().optional(),
   password: z.boolean().optional(),
@@ -32,10 +38,11 @@ const searchSchema = z.object({
 export const Route = createFileRoute('/(auth)/sign-in')({
   component: SignIn,
   validateSearch: searchSchema,
-  beforeLoad: async ({ search }) => {
-    // 根 guard 可能因为没有会话提示而跳过了 refresh。此处必须回源确认，
-    // 否则持有有效 Refresh Cookie 的用户会被要求重新输入密码。
-    await resolveAuthentication()
+  beforeLoad: async ({ search, location }) => {
+    // The root guard already checks any session hint. Skip a second, forced
+    // refresh on the return from a failed OAuth callback. Direct visits and
+    // protected routes still recover sessions whose hint cookie is missing.
+    if (!location.state.oauthLoginFailed) await resolveAuthentication()
 
     const { auth } = useAuthStore.getState()
 

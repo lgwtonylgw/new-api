@@ -48,6 +48,9 @@ const serverErrorMessageKeys = {
   TWOFA_ALREADY_ENABLED: 'Two-factor authentication is already enabled.',
   TWOFA_NOT_ENABLED: 'Two-factor authentication is not enabled.',
   PASSKEY_NOT_FOUND: 'No Passkey is registered.',
+  ACCOUNT_ALREADY_BOUND: 'This external account is already bound.',
+  OAUTH_REGISTRATION_CONFLICT:
+    'Registration was already requested. Please try signing in again.',
   AUTH_FLOW_INVALID: 'Verification flow expired',
   SECURITY_PROOF_REQUIRED: 'Additional verification required',
   SECURITY_PROOF_EXPIRED:
@@ -188,6 +191,20 @@ export function getServerErrorMessage(
   fallback?: string
 ): string {
   const sources = getServerErrorSources(value)
+  // Axios lowercases response headers. Read only the numeric delay, never
+  // render untrusted response content from a wrapped authentication error.
+  for (const source of sources) {
+    const response = source.response
+    if (!isRecord(response) || response.status !== 429) continue
+    const headers = response.headers
+    if (!isRecord(headers)) continue
+    const delay = headers['retry-after'] ?? headers['Retry-After']
+    if (typeof delay !== 'string' && typeof delay !== 'number') continue
+    if (!/^\d{1,9}$/.test(String(delay))) continue
+    return i18next.t('Too many requests. Try again in {{seconds}} seconds.', {
+      seconds: Math.max(1, Number(delay)),
+    })
+  }
   // AuthOperationError deliberately hides internal server details. Never unwrap
   // its cause for presentation, even when a caller wraps it in another Error.
   const safe = sources.find((source) => source[safeServerErrorMessage])
@@ -217,6 +234,7 @@ export function getServerErrorMessage(
     if (message) return message
   }
   const status = getServerErrorStatus(value)
+  if (status === 429) return i18next.t('Too many requests')
   if (status === 304) return i18next.t('Content not modified!')
   if (status === 204) return i18next.t('Content not found.')
   for (const source of sources) {

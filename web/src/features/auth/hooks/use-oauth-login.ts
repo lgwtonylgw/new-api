@@ -24,6 +24,8 @@ import { clearAuthentication } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
+import { hasSessionHint } from '@/lib/session-hint'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { createOAuthAuthorization, logout } from '../api'
 import {
@@ -38,7 +40,10 @@ import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
 /**
  * Hook for managing OAuth login
  */
-export function useOAuthLogin(status: SystemStatus | null, redirectTo?: string) {
+export function useOAuthLogin(
+  status: SystemStatus | null,
+  redirectTo?: string
+) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [githubButtonText, setGithubButtonText] = useState('')
@@ -57,6 +62,10 @@ export function useOAuthLogin(status: SystemStatus | null, redirectTo?: string) 
   }, [])
 
   const resetSession = async () => {
+    const auth = useAuthStore.getState().auth
+    if (!auth.user && !auth.session && !auth.accessToken && !hasSessionHint()) {
+      return
+    }
     const response = await logout()
     if (!response.success) {
       throw createServerError(response, t('Failed to sign out session'))

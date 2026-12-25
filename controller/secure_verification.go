@@ -73,6 +73,8 @@ func writeSecurityOperationError(c *gin.Context, err error) {
 		code, message = "TELEGRAM_OAUTH_FAILED", oauth.ErrTelegramOAuthFailed.Error()
 	case errors.Is(err, oauth.ErrTelegramAccountNotBound):
 		code, message = "TELEGRAM_ACCOUNT_NOT_BOUND", oauth.ErrTelegramAccountNotBound.Error()
+	case errors.Is(err, model.ErrOAuthRegistrationConflict):
+		code, message = "OAUTH_REGISTRATION_CONFLICT", "Registration was already requested. Please try signing in again."
 	case errors.Is(err, model.ErrExternalIdentityAlreadyClaimed):
 		code, message = "ACCOUNT_ALREADY_BOUND", "This external account is already bound."
 		if c.Param("provider") == "telegram" {

@@ -44,9 +44,16 @@ test('starts third-party login without human verification', async () => {
   )
 })
 
-test.each([true, false])(
-  'starts Telegram OAuth only when configuration is ready: %s',
-  async (configured) => {
+test.each([
+  [true, false],
+  [true, true],
+  [false, false],
+])(
+  'starts Telegram OAuth when configured (%s) and logs out only with a session hint (%s)',
+  async (configured, hint) => {
+    vi.spyOn(document, 'cookie', 'get').mockReturnValue(
+      hint ? 'new_api_has_session=1' : ''
+    )
     vi.spyOn(window, 'localStorage', 'get').mockReturnValue(
       window.sessionStorage
     )
@@ -77,7 +84,7 @@ test.each([true, false])(
     if (configured) {
       expect(post.mock.calls.map(([url]) => url)).toEqual([
         '/api/oauth/state',
-        '/api/user/auth/logout',
+        ...(hint ? ['/api/user/auth/logout'] : []),
       ])
       expect(post).toHaveBeenCalledWith(
         '/api/oauth/state',

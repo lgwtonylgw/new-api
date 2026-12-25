@@ -9,8 +9,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const oauthRegistrationPurpose = "oauth_registration"
-
 // createOAuthUserWithTx serializes new registrations for the same identity and
 // rejects any attempt to overwrite an existing account.
 func createOAuthUserWithTx(tx *gorm.DB, provider oauth.Provider, subject string, user *model.User) error {
@@ -32,14 +30,15 @@ func createOAuthUserWithTx(tx *gorm.DB, provider oauth.Provider, subject string,
 	}
 	// The stable assertion claim also covers concurrent registrations for
 	// the same subject, including providers whose users column is not unique.
-	if err := model.ClaimExternalAuthAssertionWithTx(tx, oauthRegistrationPurpose, column+":"+subject, time.Now().Add(oauthAuthFlowTTL)); err != nil {
+	hash, err := model.ReserveOAuthRegistrationWithTx(tx, column+":"+subject, time.Now().Add(oauthAuthFlowTTL))
+	if err != nil {
 		return err
 	}
 	if err := query.Count(&count).Error; err != nil {
 		return err
 	}
 	if count != 0 {
-		return model.ErrAuthFlowInvalid
+		return model.ErrExternalIdentityAlreadyClaimed
 	}
 	if provider == nil {
 		user.WeChatId = subject
@@ -48,6 +47,16 @@ func createOAuthUserWithTx(tx *gorm.DB, provider oauth.Provider, subject string,
 	}
 	if err := user.InsertWithTx(tx, user.InviterId); err != nil {
 		return err
+	}
+	// Account deletion already removes auth flows by user_id.
+	owner := tx.Model(&model.AuthFlow{}).
+		Where("token_hash = ? AND purpose = ? AND user_id = 0", hash, model.AuthFlowPurposeOAuthRegistration).
+		Update("user_id", user.Id)
+	if owner.Error != nil {
+		return owner.Error
+	}
+	if owner.RowsAffected != 1 {
+		return model.ErrOAuthRegistrationConflict
 	}
 	if custom, ok := provider.(*oauth.GenericOAuthProvider); ok {
 		return model.CreateUserOAuthBindingWithTx(tx, &model.UserOAuthBinding{

@@ -204,10 +204,40 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 }
 
 func CriticalRateLimit() func(c *gin.Context) {
+	return criticalIPRateLimit("CT", common.CriticalRateLimitNum, common.CriticalRateLimitDuration)
+}
+
+func criticalIPRateLimit(scope string, limit int, seconds int64) gin.HandlerFunc {
 	if common.CriticalRateLimitEnable {
-		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")
+		return rateLimitFactory(limit, seconds, scope)
 	}
 	return defNext
+}
+
+// A sign-in can span several requests. Keep routine session traffic and OAuth
+// initiation separate from callbacks, password attempts and sensitive changes.
+func OAuthStartRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:oauth-start", 30, 10*60)
+}
+
+func OAuthCallbackRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:oauth-callback", 30, 10*60)
+}
+
+func SessionRefreshRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:refresh", 120, 10*60)
+}
+
+func LogoutRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:logout", 30, 10*60)
+}
+
+func LoginRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:login", common.CriticalRateLimitNum, common.CriticalRateLimitDuration)
+}
+
+func PasswordResetRateLimit() gin.HandlerFunc {
+	return criticalIPRateLimit("CT:password-reset", common.CriticalRateLimitNum, common.CriticalRateLimitDuration)
 }
 
 // RegistrationRateLimit gives account creation a separate budget from login.

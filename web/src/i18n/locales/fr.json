@@ -1,5 +1,7 @@
 {
   "translation": {
+    "Registration was already requested. Please try signing in again.": "Une inscription a déjà été demandée. Essayez de vous reconnecter.",
+    "Too many requests. Try again in {{seconds}} seconds.": "Trop de requêtes. Réessayez dans {{seconds}} secondes.",
     "Recovered requests": "Requêtes récupérées",
     "Upstream attempts": "Tentatives en amont",
     "First data P95": "Premier événement P95",

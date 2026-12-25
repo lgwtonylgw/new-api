@@ -6,7 +6,7 @@
 
 - Access Token 是有效期 15 分钟的 JWT，只保存在浏览器内存中，通过 `Authorization: Bearer <token>` 发送。
 - Refresh Token 是随机不透明值，有效期最长 30 天。浏览器只通过 `HttpOnly`、`SameSite=Strict` Cookie 持有它；服务端仅保存 HMAC 摘要，并在每次刷新时轮换。
-- `new_api_has_session` 是 Refresh Cookie 的会话提示，值恒为 `1`，`Path=/`、非 `HttpOnly`，与 Refresh Cookie 同时写入、同时清除、同一过期时间。它只声明"曾签发过 Refresh Cookie"，不含任何凭据，也不参与任何鉴权判定；伪造它唯一的效果是自费一次注定失败的 refresh。它存在的原因是 Refresh Cookie 被 `HttpOnly` 和 `Path=/api/user/auth` 双重限制，`/` 上的页面无法判断自己是否匿名，否则每次冷启动都要发一次注定 401 的 refresh，而该请求还会占用按 IP 计数的 `CriticalRateLimit` 配额。
+- `new_api_has_session` 是 Refresh Cookie 的会话提示，值恒为 `1`，`Path=/`、非 `HttpOnly`，与 Refresh Cookie 同时写入、同时清除、同一过期时间。它只声明"曾签发过 Refresh Cookie"，不含任何凭据，也不参与任何鉴权判定；伪造它唯一的效果是自费一次注定失败的 refresh。它存在的原因是 Refresh Cookie 被 `HttpOnly` 和 `Path=/api/user/auth` 双重限制，`/` 上的页面无法判断自己是否匿名，否则每次冷启动都要发一次注定 401 的 refresh，而该请求还会占用按 IP 计数的会话刷新额度。
 - `user_sessions` 是登录会话控制面，记录设备、IP、登录方式、最后活跃时间、到期时间和撤销状态。数据库中的 Session 状态是最终权威；撤销传播速度取决于下文所述的 Redis 拓扑。
 - 用户的密码、状态、角色或安全因子发生安全相关变化时，`auth_version` 会递增并使旧登录会话失效。订阅带来的分组升降级只刷新授权缓存，不会退出任何登录设备。
 - Redis 缓存保存用户鉴权快照和登录会话快照。版本栅栏和撤销 tombstone 防止旧缓存重新授权；Session 快照使用跟随 `SYNC_FREQUENCY` 的短 TTL，缓存未命中或未启用 Redis 时回退到数据库校验。
@@ -71,7 +71,7 @@
 
 前端将冷启动状态与登录状态分开管理。网络或服务端临时故障允许后续导航重试 refresh；服务端确认 Refresh Cookie 无效时才进入已完成的匿名状态。内存 SID 与 Cookie SID 不一致时，客户端清除旧内存身份并在不携带旧 SID 的情况下重试一次。
 
-公开页面的冷启动会先读 `new_api_has_session`：提示不存在且内存中没有任何身份时跳过 refresh，直接按匿名渲染，且**不**把这次跳过记为已完成的匿名判定——跳过只是延后，不是服务端结论。会依据鉴权结果做跳转的位置（受保护路由与登录页）不看提示，内存为空时一律回源。因此提示缺失但 Refresh Cookie 有效的用户（该 Cookie 上线前建立的会话，或只清理了 `/` 站点数据的浏览器）会在公开页显示为匿名，并在进入上述任一位置时自动恢复登录态，不需要重新输入密码。提示因服务端撤销而过期时，那次 refresh 返回 401 并在同一响应里清除提示，浪费的请求只发生一次。
+公开页面启动时会检查 `new_api_has_session`。没有提示且内存中没有身份信息时，前端跳过刷新，保留以后从服务器恢复会话的机会。直接访问登录页或受保护路由时，即使提示缺失，前端也会在内存为空时向服务器确认会话。OAuth 失败返回登录页时只执行公开页面的检查，避免多发一次刷新请求。发起第三方登录时，如果没有会话提示、用户、会话和访问令牌，前端也会跳过退出请求。服务端仍负责全部身份验证和会话撤销。
 
 ## Session 签发限额与保留策略
 
@@ -139,7 +139,21 @@ Redis 限流使用原子 Lua 固定窗口，替代旧的近似滑动窗口 List 
 
 用户级模型成功请求限流仍使用原有 Redis List 近似滑动窗口，但列表时间戳统一写为 UTC。滚动升级期间，旧节点写入的本地时间字符串和新节点写入的 UTC 字符串无法从格式上区分，可能在一个模型限流窗口内临时误放行或误拒绝。所有节点升级完成并经过一个完整窗口后会自然收敛；本次升级不会切换 Key 或主动删除现有列表。
 
-开放注册仍会受 Critical IP 限流保护，但分布式 IP 多账号攻击不能仅靠 IP 限流阻止。公网开放注册的部署应同时启用 Turnstile 和邮箱验证；更强的设备或多维风控需作为独立安全项目设计。
+认证请求按客户端 IP 和操作分别计数。OAuth 的额度由不同提供方共享，发起和回调分别计数。一个请求仍受全局 API 限流约束。
+
+| 操作 | 每个 IP 默认额度 |
+|---|---|
+| 发起 OAuth 授权 | 30 次 / 10 分钟 |
+| OAuth 回调（含微信登录） | 30 次 / 10 分钟 |
+| 刷新会话 | 120 次 / 10 分钟 |
+| 退出登录 | 30 次 / 10 分钟 |
+| 密码、二次验证和 Passkey 登录 | 合计 20 次 / 20 分钟 |
+| 密码重置 | 20 次 / 20 分钟 |
+| 密码注册和第三方新建账号 | 合计 6 次 / 20 分钟 |
+
+登录、密码重置和其余关键操作各自沿用 `CRITICAL_RATE_LIMIT` 和 `CRITICAL_RATE_LIMIT_DURATION`。OAuth、刷新、退出使用表中固定额度。上述限流受 `CRITICAL_RATE_LIMIT_ENABLE` 控制，注册单独计数且始终启用。已有第三方账号登录不消耗注册额度。公网注册还应配合适用的人机验证和邮箱验证。
+
+遇到 429 时先看最早失败的接口。Redis 返回的 `Retry-After` 表示本窗口剩余秒数，内存模式给出保守的完整窗口时长。等待后重新发起授权，避免重复发送旧回调。`refresh` 的 401 表示当时无法恢复会话，不能单凭该响应判断 OAuth 失败原因。
 
 ## PAT 调用契约
 
@@ -159,7 +173,11 @@ Redis 限流使用原子 Lua 固定窗口，替代旧的近似滑动窗口 List 
 
 OAuth state、2FA pending、Passkey ceremony、Telegram bind 等临时状态存放在 `auth_flows`。客户端只持有随机 `flow_token`，数据库仅保存 HMAC 摘要；流程具有用途、provider、intent、用户和登录会话绑定，并且只能原子消费一次。OAuth 注册的 affiliate code 也随登录 AuthFlow 保存。
 
-标准 OAuth 绑定回调由 popup 通过同源 `postMessage` 交给 opener；只有 opener 使用自身内存中的 Bearer 调用后端绑定接口。Telegram 绑定先由已登录前端创建绑定 AuthFlow，再让 widget 回调携带路径中的 `flow_token`，回调时会重新确认原登录会话仍有效。Telegram 的已签名 widget assertion 也会登记为一次性凭据，重复回放会被拒绝。
+OAuth 登录回调会验证身份并一次性消费 state。注册事务通过 `oauth_registration` 占位防止同一身份并发建号。新占位关联新用户，永久删除账号时一起清理。旧版本留下的无主占位到期后，可以在新的注册事务中原子续用，无需手动删除或等待后台清理。此逻辑只适用于注册占位，不能重新使用旧授权、验证码或第三方签名凭据。
+
+排查时在服务端搜索 `OAuth callback rejected`，按提供方、阶段、状态和错误码定位。`OAUTH_REGISTRATION_CONFLICT` 表示已有注册请求，`OAUTH_STATE_EXPIRED` 表示授权过期，`OAUTH_STATE_USED` 表示回调已处理。日志和工单不要附带原始回调 URL、授权码、令牌或 Cookie。
+
+标准 OAuth 绑定回调由 popup 通过同源 `postMessage` 交给 opener，只有 opener 使用自身内存中的 Bearer 调用后端绑定接口。Telegram 通过 OAuth 和 PKCE 授权，绑定及验证时还会核对发起流程的用户和会话。
 
 敏感操作使用有效期 1 分钟的 `X-Security-Proof`：
 

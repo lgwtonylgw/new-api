@@ -558,3 +558,17 @@ it('clears the public status snapshot after enabling WeChat login', async () => 
   unmount()
   client.clear()
 })
+
+it('shows Retry-After for a wrapped OAuth error without exposing the response body', () => {
+  const error = AuthOperationError.from({
+    isAxiosError: true,
+    response: {
+      status: 429,
+      headers: { 'retry-after': '326' },
+      data: { message: 'internal detail' },
+    },
+  })
+  expect(getServerErrorMessage(error)).toBe(
+    'Too many requests. Try again in 326 seconds.'
+  )
+})

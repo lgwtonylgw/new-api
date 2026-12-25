@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
@@ -140,6 +141,20 @@ func GenerateOAuthCode(c *gin.Context) {
 	})
 }
 
+// Keep state failures forbidden, but distinguish expired and reused flows
+// from mismatches without exposing any state or provider response.
+func rejectOAuthState(c *gin.Context, err error) {
+	code, message := "OAUTH_STATE_INVALID", "State parameter is empty or mismatched"
+	switch {
+	case errors.Is(err, model.ErrAuthFlowExpired):
+		code, message = "OAUTH_STATE_EXPIRED", "Verification flow expired"
+	case errors.Is(err, model.ErrAuthFlowConsumed):
+		code, message = "OAUTH_STATE_USED", "This verification has already been used. Please verify again."
+	}
+	c.Set("security_error_code", code)
+	common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage(message), gin.H{"code": code})
+}
+
 // HandleOAuth handles OAuth callback for all standard OAuth providers
 func HandleOAuth(c *gin.Context) {
 	providerName := c.Param("provider")
@@ -150,13 +165,22 @@ func HandleOAuth(c *gin.Context) {
 	}
 
 	// 1. Validate state (CSRF protection)
+	// Only log registered provider names, server-selected stages and error
+	// categories. Authorization URLs and upstream errors can contain secrets.
+	stage := "state"
+	defer func() {
+		code := c.GetString("security_error_code")
+		if code != "" || c.Writer.Status() >= http.StatusBadRequest {
+			logger.LogWarn(c.Request.Context(), common.LogText("OAuth callback rejected: provider=%q stage=%s status=%d code=%s", provider.GetName(), stage, c.Writer.Status(), code))
+		}
+	}()
 	state := c.Query("state")
 	pendingFlow, err := model.GetAuthFlow(state, model.AuthFlowMatch{
 		Purpose:  model.AuthFlowPurposeOAuth,
 		Provider: providerName,
 	})
 	if err != nil {
-		writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+		rejectOAuthState(c, err)
 		return
 	}
 
@@ -175,7 +199,7 @@ func HandleOAuth(c *gin.Context) {
 	if pendingFlow.Intent == model.AuthFlowIntentBind || pendingFlow.Intent == model.AuthFlowIntentVerify {
 		identity, ok := middleware.GetSessionAuthIdentity(c)
 		if !ok || identity.UserID != pendingFlow.UserId || identity.SessionID != pendingFlow.SessionId {
-			writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+			rejectOAuthState(c, model.ErrAuthFlowInvalid)
 			return
 		}
 		consumeMatch.UserId = identity.UserID
@@ -226,6 +250,7 @@ func HandleOAuth(c *gin.Context) {
 		c.Set(oauth.TelegramOAuthFlowContextKey, telegramPayload.Telegram)
 	}
 	if !provider.IsEnabled() {
+		c.Set("security_error_code", "OAUTH_PROVIDER_DISABLED")
 		common.ApiErrorT(c, "{{provider}} login and registration has not been enabled by administrator", providerParams(provider.GetName()))
 		return
 	}
@@ -233,8 +258,10 @@ func HandleOAuth(c *gin.Context) {
 	// 4. Handle error from provider
 	errorCode := c.Query("error")
 	if errorCode != "" {
+		stage = "provider"
+		c.Set("security_error_code", "OAUTH_PROVIDER_REJECTED")
 		if _, err := model.ConsumeAuthFlow(state, consumeMatch); err != nil {
-			writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+			rejectOAuthState(c, err)
 			return
 		}
 		errorDescription := c.Query("error_description")
@@ -248,9 +275,11 @@ func HandleOAuth(c *gin.Context) {
 		return
 	}
 	// 5. Exchange code for token
+	stage = "token_exchange"
 	code := c.Query("code")
 	token, err := provider.ExchangeToken(c.Request.Context(), code, c)
 	if err != nil {
+		c.Set("security_error_code", "OAUTH_PROVIDER_FAILED")
 		if providerName == "telegram" {
 			writeSecurityOperationError(c, err)
 			return
@@ -260,8 +289,10 @@ func HandleOAuth(c *gin.Context) {
 	}
 
 	// 6. Get user info
+	stage = "identity"
 	oauthUser, err := provider.GetUserInfo(c.Request.Context(), token)
 	if err != nil {
+		c.Set("security_error_code", "OAUTH_PROVIDER_FAILED")
 		if providerName == "telegram" {
 			writeSecurityOperationError(c, err)
 			return
@@ -269,20 +300,24 @@ func HandleOAuth(c *gin.Context) {
 		handleOAuthError(c, err)
 		return
 	}
+	stage = "consume"
 	if pendingFlow.Intent == model.AuthFlowIntentBind {
+		stage = "bind"
 		bindSucceeded, notificationFailed = handleOAuthBind(c, providerName, provider, oauthUser, pendingFlow, state, consumeMatch)
 		return
 	}
 	flow, err := model.ConsumeAuthFlow(state, consumeMatch)
 	if err != nil {
-		writeAccountStatusError(c, http.StatusForbidden, "State parameter is empty or mismatched")
+		rejectOAuthState(c, err)
 		return
 	}
 
 	switch flow.Intent {
 	case model.AuthFlowIntentLogin:
+		stage = "login"
 		handleOAuthLogin(c, provider, oauthUser, token, flow)
 	case model.AuthFlowIntentVerify:
+		stage = "verify"
 		handleOAuthVerification(c, providerName, oauthUser, flow)
 	}
 }
@@ -315,6 +350,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		return
 	}
 	if err != nil {
+		c.Set("security_error_code", "OAUTH_ACCOUNT_LOOKUP_FAILED")
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
 			return
@@ -323,6 +359,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		case *OAuthUserDeletedError:
 			common.ApiErrorT(c, "User has been deleted")
 		case *OAuthRegistrationDisabledError:
+			c.Set("security_error_code", "OAUTH_REGISTRATION_DISABLED")
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
 		case *OAuthEmailAlreadyTakenError:
 			common.ApiErrorT(c, "Email address is already in use")
@@ -336,6 +373,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 
 	// 8. Check user status
 	if user.Status != common.UserStatusEnabled {
+		c.Set("security_error_code", "OAUTH_ACCOUNT_DISABLED")
 		common.ApiErrorT(c, "User has been banned")
 		return
 	}
